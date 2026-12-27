@@ -46,3 +46,9 @@ python3 scripts/prepare-macos-install.py --page-size 16k
 - 分支 `liuqin-macos-120hz-test` 将 `board.toml` 的 `vsync=60` 改为 `vsync=120`（保留 `vsync-fixed=1`），使 `GopFramebuffer` 的 `NativeLegacyDisplay` 以 120 Hz 软件刷新节拍运行并发布 `IOMFBDisplayRefresh`；与参考测量中 ABL 交接的约 120 Hz 面板扫描节拍一致。
 - 新增 `scripts/check-display-refresh.py`，并加入 Codemagic preflight 主机测试。
 - 144 Hz 为软件模拟（与物理约 120 Hz 不匹配），真 144 Hz 需要另做 DSI/面板时序配置。
+
+## 67W 快充启用
+
+- 当前分支在 `board.toml` 加入 `charge-auth=1`，启用已编译的 `package/ShengChargeAuth.c` 小米 MiPPS 认证状态机（原在 liuqin 上默认关闭）；ADSP 固件继续负责 PD/PPS 合约、电荷泵、限流和温控。
+- 新增 `scripts/check-charge-auth.py`：核对 `charge-auth=1` 及内核参数总长度，并用合成 GLINK 回复验证认证状态机前几步（未认证 -> 双电芯 -> 小米 SVID -> PDO2 -> 等待 host data role）。
+- 目标为 67 W 适配器快充；实机输入功率、电池净功率与温度仍待实测。

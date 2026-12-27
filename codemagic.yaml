@@ -62,6 +62,7 @@ workflows:
           python3 scripts/check-battery-reserve.py
           python3 scripts/check-status.py
           python3 scripts/check-display-refresh.py
+          python3 scripts/check-charge-auth.py
 
   charge-test-macos:
     name: 基于 0.1.7 的充电测试版 - macOS 负载与 pack
@@ -164,7 +165,7 @@ workflows:
 
           echo "=== host tests ==="
           : > "$ART/test-results/host-tests.txt"
-          for t in check-usb-input-limit check-battery-reserve check-status check-display-refresh; do
+          for t in check-usb-input-limit check-battery-reserve check-status check-display-refresh check-charge-auth; do
             echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
             python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
             echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
@@ -350,7 +351,7 @@ workflows:
           echo "using pack/0.1.7 and edk2=$EDK2"
           python3 scripts/build-installer.py \
             --pack pack/0.1.7 --edk2 "$EDK2" \
-            --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107)、liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复与 vsync=120 解锁 60 Hz；仅作私有测试，实机功率与刷新率待测。" \
+            --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107)、liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复、vsync=120 解锁 60 Hz 与 charge-auth=1 启用 67 W MiPPS 认证；仅作私有测试，实机功率与刷新率待测。" \
             installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
           python3 - <<'PY'
           import hashlib, json, shutil
@@ -485,7 +486,7 @@ workflows:
           echo "using pack/0.1.7 and edk2=$EDK2"
           "$HOME/pkg-venv/bin/python" scripts/build-installer.py \
             --pack pack/0.1.7 --edk2 "$EDK2" \
-            --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107)、liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复与 vsync=120 解锁 60 Hz；仅作私有测试，实机功率与刷新率待测。" \
+            --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107)、liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复、vsync=120 解锁 60 Hz 与 charge-auth=1 启用 67 W MiPPS 认证；仅作私有测试，实机功率与刷新率待测。" \
             installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
           python3 - <<'PY'
           import hashlib, json, shutil

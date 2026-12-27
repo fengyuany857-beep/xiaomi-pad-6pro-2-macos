@@ -503,7 +503,7 @@ class ShengBattery : public IOPMPowerSource {
 public:
     bool startBattery() {
         sheng_battmgr_init(&bm);
-        // Disable sheng-specific dual-cell 120W charge auth by default on liuqin.
+        // liuqin enables Xiaomi MiPPS charge authentication for 67 W charging with charge-auth=1 in board.toml.
         uint32_t authentication = 0;
         PE_parse_boot_argn("charge-auth", &authentication, sizeof authentication);
         chargeAuthEnabled = authentication != 0;

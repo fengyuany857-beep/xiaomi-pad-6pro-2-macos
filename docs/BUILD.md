@@ -101,7 +101,7 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`），固定 120 Hz（`vsync=120`、`vsync-fixed=1`；面板物理扫描约 120 Hz，实机待验证） | |
 | 设备编号 | `unique_chip_id = "required"`。安装程序按每台平板自己的序列号算出一个；从 Mac 启动时 `build-mac.sh boot` 第一次随机生成，存在 `seed-backup/chip-id`，以后一直用它 | 不要提交，也不要用公开的默认值 `00000001`：用它的机器硬件 UUID 都一样 |
 | 启动镜像 | 头部 v4，不超过 192 MiB（启动分区的大小） | |
-| 内核参数 | 总长不能超过 1000 字节；新行为尽量写成代码里的默认值（`package/BootWatchdogPolicy.c`） | |
+| 内核参数 | 总长不能超过 1000 字节；新行为尽量写成代码里的默认值（`package/BootWatchdogPolicy.c`）；当前启用 `vsync=120` 与 `charge-auth=1`（小米 MiPPS 67 W 认证，实机待验证） | |
 
 # 仓库结构
 
