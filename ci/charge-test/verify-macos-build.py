@@ -177,8 +177,15 @@ def main():
         expected_args = board.get('payload', {}).get('kernel_args', [])
         raw_args = info.get('kernel_args', '')
         actual_args = set(raw_args if isinstance(raw_args, list) else str(raw_args).split())
+        # build-mac.sh package() prepends --kernel-arg usb=4 exec-log=1 build-tag=a and
+        # add gpu-turnip=1; unixnu payload.py drops board args whose key is overridden.
+        override_keys = {'usb', 'exec-log', 'build-tag', 'gpu-turnip'}
+        expected_args = [item for item in expected_args if item.split('=', 1)[0] not in override_keys]
         missing_args = [item for item in expected_args if item not in actual_args]
         check('pack.json kernel_args include board.toml arguments', not missing_args, missing_args or f'{len(expected_args)} args')
+        check('pack.json carries vsync=120 and charge-auth=1',
+              {'vsync=120', 'vsync-fixed=1', 'charge-auth=1'} <= actual_args,
+              sorted({'vsync=120', 'vsync-fixed=1', 'charge-auth=1'} & actual_args))
     parent_json = pack.parent / '0.1.7.json'
     if parent_json.is_file():
         parent_info = describe(parent_json)

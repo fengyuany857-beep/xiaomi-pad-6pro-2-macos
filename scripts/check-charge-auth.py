@@ -10,8 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 board = tomllib.loads((ROOT / 'board.toml').read_text())
 args = board['payload']['kernel_args']
 assert 'charge-auth=1' in args, 'charge-auth=1 missing from board.toml kernel_args'
-assert len(' '.join(args).encode()) <= 1000, 'payload kernel_args exceeds 1000 bytes'
 assert 'vsync=120' in args and 'vsync-fixed=1' in args
+extra = ['usb=4', 'exec-log=1', 'build-tag=a', 'gpu-turnip=1']
+override_keys = {item.split('=', 1)[0] for item in extra}
+line = ' '.join(extra + [item for item in args if item.split('=', 1)[0] not in override_keys])
+assert len(line.encode()) <= 1000, f'final kernel command line is {len(line)} bytes; limit 1000'
 
 MAIN = r"""
 #include <assert.h>
