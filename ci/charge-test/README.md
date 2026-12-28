@@ -40,3 +40,9 @@ python3 scripts/prepare-macos-install.py --page-size 16k
 ```
 
 0.1.7 的 `unixnu` 在读取 `uefi-sheng/Resources/Configs/liuqin.toml` 后才执行 `[firmware].preflight`，而该文件由 `scripts/prepare-uefi-overlay.py` 复制，因此流水线在 `pack` 前按 `board.toml` 的顺序补跑 `prepare-uefi-overlay.py`、`build-liuqin-dtb.py`、`check-liuqin.py`（不改上游脚本）。其余仍使用 0.1.7 自带的 `scripts/build-mac.sh tools/sources/images/driver/system/pack 0.1.7`、`scripts/make-installer-pack.py` 与 `scripts/build-installer.py` 及固定依赖锁。
+
+## 120Hz 测试分支
+
+- 分支 `liuqin-macos-120hz-test` 将 `board.toml` 的 `vsync=60` 改为 `vsync=120`（保留 `vsync-fixed=1`），使 `GopFramebuffer` 的 `NativeLegacyDisplay` 以 120 Hz 软件刷新节拍运行并发布 `IOMFBDisplayRefresh`；与参考测量中 ABL 交接的约 120 Hz 面板扫描节拍一致。
+- 新增 `scripts/check-display-refresh.py`，并加入 Codemagic preflight 主机测试。
+- 144 Hz 为软件模拟（与物理约 120 Hz 不匹配），真 144 Hz 需要另做 DSI/面板时序配置。

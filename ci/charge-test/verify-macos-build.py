@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 
@@ -172,6 +173,12 @@ def main():
         pack_info = dict(pack_json=str(pack_json), pack_json_sha256=sha(pack_json),
                          version=info.get('version'), files=info.get('files'),
                          payload_sha256=info.get('payload_sha256'))
+        board = tomllib.loads((args.source / 'board.toml').read_text())
+        expected_args = board.get('payload', {}).get('kernel_args', [])
+        raw_args = info.get('kernel_args', '')
+        actual_args = set(raw_args if isinstance(raw_args, list) else str(raw_args).split())
+        missing_args = [item for item in expected_args if item not in actual_args]
+        check('pack.json kernel_args include board.toml arguments', not missing_args, missing_args or f'{len(expected_args)} args')
     parent_json = pack.parent / '0.1.7.json'
     if parent_json.is_file():
         parent_info = describe(parent_json)
