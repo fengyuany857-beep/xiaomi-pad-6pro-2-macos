@@ -30,3 +30,13 @@
 - `ci/charge-test/README.md`：本记录。
 
 CI 密钥仅保存在 Codemagic 的保密环境变量组 `charge-test`（`CM_API_TOKEN`）中，不写入仓库。
+
+## CI 流程说明
+
+0.1.7 的 `scripts/build-mac.sh` 在 `system` 步骤前没有调用 `scripts/prepare-macos-install.py`，直接运行会缺少 `verified-root-OS/hashes.bin`。流水线不修改上游脚本，只在 `system` 前按上游手动流程补做：
+
+```sh
+python3 scripts/prepare-macos-install.py --page-size 16k
+```
+
+其余仍使用 0.1.7 自带的 `scripts/build-mac.sh tools/sources/images/driver/system/pack 0.1.7`、`scripts/make-installer-pack.py` 与 `scripts/build-installer.py` 及固定依赖锁。

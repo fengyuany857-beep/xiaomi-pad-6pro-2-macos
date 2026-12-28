@@ -218,7 +218,28 @@ workflows:
           }
           trap collect_failure EXIT
 
-          for step in tools sources images driver system; do
+          for step in tools sources images driver; do
+            echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            t0=$(date +%s)
+            bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
+            dt=$(( $(date +%s) - t0 ))
+            echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+            df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          done
+          echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          (
+            export RUSTUP_HOME="$MIPAD/tools/rustup" CARGO_HOME="$MIPAD/tools/cargo"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export PYTHONDONTWRITEBYTECODE=1 PIP_CACHE_DIR="$MIPAD/tools/pip-cache" PIP_DISABLE_PIP_VERSION_CHECK=1 XDG_CACHE_HOME="$MIPAD/tools/cache"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng" CLANG_BIN="$MIPAD/tools/uefi-toolchain/"
+            export UNIXNU_IPSW_BUILD=26C5035r UNIXNU_XNU_TARGET=macosx
+            export UNIXNU_KERNELCACHE="$MIPAD/UniXNU/out/ipsw/26C5035r/kernelcache.decompressed"
+            python3 scripts/prepare-macos-install.py --page-size 16k
+          ) 2>&1 | tee "$LOG/macos-prepare-macos-install.log"
+          echo "STEP prepare-macos-install DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
+          df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          for step in system; do
             echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
             t0=$(date +%s)
             bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
