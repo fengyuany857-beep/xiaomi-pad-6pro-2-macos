@@ -402,7 +402,6 @@ workflows:
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
       - cm-artifacts/macos-stage/logs/*
-      - cm-artifacts/macos-stage/logs/unixnu/*
       - cm-artifacts/macos-stage/test-results/*
       - cm-artifacts/macos-stage/provenance/*
       - cm-artifacts/macos-stage/verification/*
@@ -429,15 +428,11 @@ workflows:
           command -v zig dpkg-deb fdtput zstd
           zig version
           dpkg-deb --version | head -1
-          PY=python3
-          if ! "$PY" -c 'import sys; assert sys.version_info >= (3, 11)' 2>/dev/null; then
-            brew install python@3.13
-            PY="$(brew --prefix python@3.13)/bin/python3.13"
-          fi
-          "$PY" --version
-          "$PY" -m venv "$HOME/pkg-venv"
-          "$HOME/pkg-venv/bin/pip" install --quiet fonttools
-          "$HOME/pkg-venv/bin/python" -c "import tomllib, fontTools; print('fontTools OK')"
+          python3 --version
+          python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
+          mkdir -p "$HOME/pkg-python"
+          python3 -m pip install --quiet --target "$HOME/pkg-python" fonttools
+          PYTHONPATH="$HOME/pkg-python" python3 -c "import tomllib, fontTools; print('fontTools OK')"
       - name: Fetch and verify macOS pack artifact
         script: |
           set -euo pipefail
@@ -482,7 +477,8 @@ workflows:
           chmod +x scripts/build-start-stage.sh
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
           echo "using pack/0.1.7 and edk2=$EDK2"
-          "$HOME/pkg-venv/bin/python" scripts/build-installer.py \
+          export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
+          python3 scripts/build-installer.py \
             --pack pack/0.1.7 --edk2 "$EDK2" \
             --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107) 与 liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复；仅作私有充电测试，实机功率待测。" \
             installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
@@ -537,7 +533,6 @@ workflows:
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
       - cm-artifacts/macos-stage/logs/*
-      - cm-artifacts/macos-stage/logs/unixnu/*
       - cm-artifacts/macos-stage/test-results/*
       - cm-artifacts/macos-stage/provenance/*
       - cm-artifacts/macos-stage/verification/*

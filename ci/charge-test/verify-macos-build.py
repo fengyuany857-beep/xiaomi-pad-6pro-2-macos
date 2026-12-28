@@ -133,9 +133,9 @@ def main():
     check('archive member ShengBattmgr.o equals freshly compiled object', bool(object_sha) and archive_member_sha == object_sha,
           f'member={archive_member_sha} object={object_sha}')
     archive_sha = sha(archives[0]) if archives else ''
-    if reports:
-        check('build-report archive_sha256 matches link archive', reports[0][1].get('archive_sha256') == archive_sha,
-              f'report={reports[0][1].get("archive_sha256")} actual={archive_sha}')
+    matching_reports = [str(p) for p, report in reports if archive_sha and report.get('archive_sha256') == archive_sha]
+    check('build-report archive_sha256 matches link archive', bool(matching_reports),
+          f'actual={archive_sha} matching={matching_reports} all={[(str(p), report.get("archive_sha256")) for p, report in reports]}')
 
     # 4. Final kernel, payload and boot image are newer than the build start and carry the board driver.
     work = args.mipad / 'UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos'
