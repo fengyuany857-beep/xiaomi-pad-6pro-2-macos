@@ -1,0 +1,57 @@
+# Codemagic CI for the private Xiaomi Pad 6 Pro (liuqin) macOS charging-test branch.
+# Baseline: upstream tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb) plus
+# liuqin-0.1.7-usb-input-limit.patch (from local commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c).
+# No secrets are stored in this file.
+
+workflows:
+  runner-probe:
+    name: runner probe
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: latest
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Check Apple silicon runner, full Xcode, disk, network and host tests
+        script: |
+          set -euo pipefail
+          echo "=== runner ==="
+          uname -a
+          uname -m
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          echo "=== disk ==="
+          df -h /
+          df -k /
+          echo "=== Xcode ==="
+          xcode-select -p
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          DEV="$(xcode-select -p)"
+          test -d "$DEV/Platforms/iPhoneOS.platform"
+          echo "full Xcode platform present: $DEV/Platforms/iPhoneOS.platform"
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          echo "=== tools ==="
+          python3 --version
+          command -v clang cc git curl brew make
+          git --version
+          if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD_OK"; else echo "SUDO_NEEDS_PASSWORD"; fi
+          echo "=== network ==="
+          for u in \
+            "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw" \
+            "https://github.com" \
+            "https://raw.githubusercontent.com/fangjiejiee/xiaomi-pad-6pro-2-macos/0.1.7/docs/BUILD.md" \
+            "https://ports.ubuntu.com/ubuntu-ports/" \
+            "https://static.rust-lang.org" \
+            "https://micro.mamba.pm" \
+            "https://gitlab.freedesktop.org"; do
+            curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code} %{time_total}s %{url_effective}\n" "$u" || true
+          done
+          echo "=== host tests ==="
+          python3 scripts/check-usb-input-limit.py
+          python3 scripts/check-battery-reserve.py
+          python3 scripts/check-status.py
