@@ -147,8 +147,14 @@ static uint32_t wanted_limit(const ShengBattmgr *b, int port)
 /* After a cycle: a set is due when the port wants a higher limit than the firmware reports, at most three tries per port type. */
 static void check_limit(ShengBattmgr *b)
 {
-    const int port = (b->valid >> BmUsbAdapter) & 1 ? b->value[BmUsbAdapter] : (b->valid >> BmUsbType) & 1 ? b->value[BmUsbType] : 0;
+    b->limit_due = 0;
+    const uint32_t required = (1u << BmUsbOnline) | (1u << BmUsbType);
+    if ((b->valid & required) != required) return;
+    const int port = b->value[BmUsbOnline] > 0 ? b->value[BmUsbType] : 0;
     if (port != b->limit_port) {b->limit_port = port; b->limit_tries = 0;}
+    /* Adapter detection can still describe the initial attachment after the USB
+     * supply has switched to Type-C or PD. Only adjust a confirmed data port. */
+    if ((b->valid >> BmUsbAdapter) & 1 && b->value[BmUsbAdapter] != port) return;
     const uint32_t want = wanted_limit(b, port);
     if (!want || b->limit_tries >= 3) return;
     if ((b->valid >> BmUsbLimit) & 1 && b->value[BmUsbLimit] >= (int32_t)want - 100000) return;  /* 100 mA under it: input limiting */
@@ -161,12 +167,11 @@ static int finish(ShengBattmgr *b)
     if (b->cursor == NO_CYCLE || b->cursor < BmFields) return 0;
     b->cursor = NO_CYCLE;
     b->cycles_done++;
-    check_limit(b);
     if (b->refresh_wanted) {
         const int slow = b->refresh_wanted == 2;
         b->refresh_wanted = 0;
         sheng_battmgr_refresh(b, slow);
-    }
+    } else check_limit(b);
     return 1;
 }
 
@@ -188,6 +193,7 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
     const uint32_t type = le32(data + 4), opcode = le32(data + 8);
     if (opcode == SHENG_BATTMGR_OP_NOTIFICATION) {
         b->notifications++;
+        b->limit_due = 0;  /* Re-read the supply before applying a queued data-port limit. */
         sheng_battmgr_refresh(b, 0);
         return BmNotified;
     }

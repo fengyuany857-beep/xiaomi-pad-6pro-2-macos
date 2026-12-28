@@ -59,6 +59,14 @@ python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
 | `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓。约 8 分钟 |
 
+# USB 输入限流回归
+
+基于发布版 0.1.7（`d51c107c16dc8278d7a3c838b8062084a268e4fb`）。电池驱动仅在电源在线、USB 类型确认是 SDP 或 CDP，且适配器类型读数没有冲突时，才允许使用已有的数据口限流请求。收到状态通知时，先重新读取供电状态。Type-C 电流和 PD/PPS 合同继续由固件管理。
+
+在主机运行 `python3 scripts/check-usb-input-limit.py`。测试以合成回复验证旧适配器类型仍显示 SDP 时，Type-C/PD 电源不再收到数据口限流请求，也检查断开、读取失败及通知的行为。该测试在原版触发断言，在补丁版通过。电池保护和状态读取测试也通过。这些是主机测试，当前仍需在平板上测量实际 USB 输入与电池净功率。
+
+这个改动需要重新编译 macOS 启动负载。Linux 可以编译并测试电池管理模块。完整镜像依赖本页开头所述的 macOS/Xcode 构建环境。现有已安装系统的 Data 模板和设备编号随安装状态保存，实机验证应先核对它们与测试镜像的兼容性，再决定启动方式。
+
 # 开发时从 Mac 启动
 
 改内核或驱动时，不必每次写启动分区：`fastboot boot first-start/boot-名字.img` 只在内存里运行。它要求平板上已经有一份系统。两种情况：
