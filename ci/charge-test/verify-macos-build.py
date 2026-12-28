@@ -42,6 +42,31 @@ def describe(path):
     return dict(path=str(path), size=stat.st_size, sha256=sha(path), mtime=iso(stat.st_mtime), mtime_epoch=int(stat.st_mtime))
 
 
+def ar_members(path):
+    """Read an ar archive without relying on the host ar tool (GNU and BSD member names)."""
+    data = path.read_bytes()
+    if not data.startswith(b'!<arch>' + bytes([10])):
+        return {}
+    result, at = {}, 8
+    while at + 60 <= len(data):
+        header = data[at:at + 60]
+        if header[58:60] != bytes([96, 10]):
+            break
+        name = header[0:16].decode('utf-8', 'replace').strip()
+        size_text = header[48:58].decode('ascii', 'replace').strip()
+        size = int(size_text or 0)
+        body = data[at + 60:at + 60 + size]
+        at += 60 + size + (size & 1)
+        if name.startswith('#1/'):
+            length = int(name[3:])
+            name = body[:length].decode('utf-8', 'replace').rstrip('\x00')
+            body = body[length:]
+        else:
+            name = name.rstrip('/')
+        result[Path(name).name] = body
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mipad', type=Path, required=True)
@@ -99,15 +124,10 @@ def main():
     archive_members = []
     archive_member_sha = ''
     if archives:
-        try:
-            listing = subprocess.run(['/usr/bin/ar', '-t', str(archives[0])], capture_output=True, text=True, check=True).stdout
-        except Exception as error:
-            listing = ''
-            print(f'ar -t failed: {error}', flush=True)
-        archive_members = [line.strip() for line in listing.splitlines() if line.strip()]
-        if any(Path(m).name == 'ShengBattmgr.o' for m in archive_members):
-            member = subprocess.run(['/usr/bin/ar', '-p', str(archives[0]), 'ShengBattmgr.o'], capture_output=True, check=True).stdout
-            archive_member_sha = hashlib.sha256(member).hexdigest()
+        members = ar_members(archives[0])
+        archive_members = sorted(members)
+        if 'ShengBattmgr.o' in members:
+            archive_member_sha = hashlib.sha256(members['ShengBattmgr.o']).hexdigest()
     check('link archive contains ShengBattmgr.o', any(Path(m).name == 'ShengBattmgr.o' for m in archive_members),
           archive_members)
     check('archive member ShengBattmgr.o equals freshly compiled object', bool(object_sha) and archive_member_sha == object_sha,
