@@ -274,7 +274,7 @@ workflows:
           trap - EXIT
 
           python3 "$CM_BUILD_DIR/ci/charge-test/verify-macos-build.py" \
-            --mipad "$MIPAD" --source "$MIPAD/source" --started "$START_EPOCH" --out "$ART" \
+            --mipad "$MIPAD" --source "$MIPAD/source" --started "$START_EPOCH" --out "$ART/verification" \
             2>&1 | tee "$LOG/verify-shengbattmgr.log"
 
           WORK="$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos"
