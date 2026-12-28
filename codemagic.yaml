@@ -427,7 +427,7 @@ workflows:
           brew install zig dpkg dtc zstd
           command -v zig dpkg-deb fdtput zstd
           zig version
-          dpkg-deb --version | head -1
+          dpkg-deb --version
           python3 --version
           python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
           mkdir -p "$HOME/pkg-python"
@@ -452,28 +452,17 @@ workflows:
           #!/bin/bash
           exec "${ZIG_BIN:?}" cc -target aarch64-linux-musl "$@"
           EOF
-          cat > "$CROSS/clang" <<'EOF'
-          #!/bin/bash
-          args=()
-          for a in "$@"; do
-            if [ "$a" = "--target=aarch64-none-elf" ]; then args+=("-target" "aarch64-freestanding"); else args+=("$a"); fi
-          done
-          exec "${ZIG_BIN:?}" cc "${args[@]}"
-          EOF
-          cat > "$CROSS/ld.lld" <<'EOF'
-          #!/bin/bash
-          exec "${ZIG_BIN:?}" ld.lld "$@"
-          EOF
-          cat > "$CROSS/llvm-objcopy" <<'EOF'
-          #!/bin/bash
-          exec "${ZIG_BIN:?}" objcopy "$@"
-          EOF
           chmod +x "$CROSS"/*
+          LLVM_PREFIX="$(brew --prefix llvm@21 2>/dev/null || brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld@21 2>/dev/null || brew --prefix lld)"
+          [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "missing clang in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLVM_PREFIX/bin/llvm-objcopy" ] || { echo "missing llvm-objcopy in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLD_PREFIX/bin/ld.lld" ] || { echo "missing ld.lld in $LLD_PREFIX"; exit 1; }
           export PATH="$CROSS:$(brew --prefix)/bin:$PATH"
-          export CLANG="$CROSS/clang" LLD="$CROSS/ld.lld" OBJCOPY="$CROSS/llvm-objcopy"
-          "$CROSS/aarch64-linux-gnu-gcc" --version | head -1
-          "$CROSS/clang" --version | head -1
-          "$CROSS/ld.lld" --version | head -1
+          export CLANG="$LLVM_PREFIX/bin/clang" LLD="$LLD_PREFIX/bin/ld.lld" OBJCOPY="$LLVM_PREFIX/bin/llvm-objcopy"
+          "$CROSS/aarch64-linux-gnu-gcc" --version
+          "$CLANG" --version
+          "$LLD" --version
           chmod +x scripts/build-start-stage.sh
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
           echo "using pack/0.1.7 and edk2=$EDK2"

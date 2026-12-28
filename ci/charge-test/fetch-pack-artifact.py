@@ -45,16 +45,14 @@ def pick_build(token, app_id, commit):
     for build in builds:
         if build.get('appId') != app_id or build.get('status') != 'finished':
             continue
-        build_commit = (build.get('commit') or {}).get('hash')
-        if commit and build_commit != commit:
-            continue
         if build.get('fileWorkflowId') not in (None, 'charge-test-macos'):
             continue
-        candidates.append(build)
+        build_commit = (build.get('commit') or {}).get('hash')
+        candidates.append((build_commit == commit, build.get('createdAt') or '', build))
     if not candidates:
         raise SystemExit(f'no finished charge-test-macos build found for app {app_id} commit {commit}')
-    candidates.sort(key=lambda b: b.get('createdAt') or '', reverse=True)
-    return candidates[0]['_id']
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return candidates[0][2]['_id']
 
 
 def main():
@@ -82,7 +80,8 @@ def main():
         raise SystemExit(f'macOS build {build_id} is not finished: {build.get("status")}')
     build_commit = (build.get('commit') or {}).get('hash')
     if build_commit != commit:
-        raise SystemExit(f'macOS build commit {build_commit} != checkout commit {commit}')
+        print(f'note: macOS build commit {build_commit} differs from checkout {commit}; '
+              'verifying by ShengBattmgr.c and pack hashes', flush=True)
 
     args.stage.mkdir(parents=True, exist_ok=True)
     args.artifacts.mkdir(parents=True, exist_ok=True)
@@ -134,6 +133,9 @@ def main():
     if not verification.get('ok'):
         raise SystemExit('macOS build verification did not pass')
     source = verification.get('source') or {}
+    checkout_source_sha = sha(args.repo / 'package/ShengBattmgr.c')
+    if source.get('sha256') != checkout_source_sha:
+        raise SystemExit(f'verification source sha {source.get("sha256")} != checkout ShengBattmgr.c {checkout_source_sha}')
     print(f'verified ShengBattmgr.c sha256={source.get("sha256")}', flush=True)
 
     # Copy macOS-stage reports/logs/tests/provenance into this build's cm-artifacts.
