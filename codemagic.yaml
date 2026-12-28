@@ -247,6 +247,24 @@ workflows:
             echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
             df -h "$MIPAD" | tee -a "$LOG/disk.txt"
           done
+          echo "=== STEP uefi-preflight START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          if [ ! -x "$MIPAD/tools/bin/fdtget" ] && [ ! -x "$MIPAD/tools/env/bin/fdtget" ]; then
+            brew install dtc
+            mkdir -p "$MIPAD/tools/bin"
+            for tool_name in fdtget fdtput fdtdump; do
+              if [ -x "$(brew --prefix)/bin/$tool_name" ]; then ln -sf "$(brew --prefix)/bin/$tool_name" "$MIPAD/tools/bin/$tool_name"; fi
+            done
+          fi
+          (
+            cd "$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/tree"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng"
+            python3 scripts/prepare-uefi-overlay.py
+            python3 scripts/build-liuqin-dtb.py
+            python3 scripts/check-liuqin.py
+          ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
+          echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
           echo "=== STEP pack 0.1.7 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
           bash scripts/build-mac.sh pack 0.1.7 2>&1 | tee "$LOG/macos-pack-0.1.7.log"
@@ -396,6 +414,7 @@ workflows:
     environment:
       groups:
         - charge-test
+      xcode: 26.6
       vars:
         CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
         CHARGE_TEST_TITLE: "基于 0.1.7 的充电测试版"

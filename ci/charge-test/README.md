@@ -39,4 +39,4 @@ CI 密钥仅保存在 Codemagic 的保密环境变量组 `charge-test`（`CM_API
 python3 scripts/prepare-macos-install.py --page-size 16k
 ```
 
-其余仍使用 0.1.7 自带的 `scripts/build-mac.sh tools/sources/images/driver/system/pack 0.1.7`、`scripts/make-installer-pack.py` 与 `scripts/build-installer.py` 及固定依赖锁。
+0.1.7 的 `unixnu` 在读取 `uefi-sheng/Resources/Configs/liuqin.toml` 后才执行 `[firmware].preflight`，而该文件由 `scripts/prepare-uefi-overlay.py` 复制，因此流水线在 `pack` 前按 `board.toml` 的顺序补跑 `prepare-uefi-overlay.py`、`build-liuqin-dtb.py`、`check-liuqin.py`（不改上游脚本）。其余仍使用 0.1.7 自带的 `scripts/build-mac.sh tools/sources/images/driver/system/pack 0.1.7`、`scripts/make-installer-pack.py` 与 `scripts/build-installer.py` 及固定依赖锁。
