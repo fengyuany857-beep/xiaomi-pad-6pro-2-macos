@@ -45,14 +45,14 @@ def pick_build(token, app_id, commit):
     for build in builds:
         if build.get('appId') != app_id or build.get('status') != 'finished':
             continue
-        if build.get('fileWorkflowId') not in (None, 'charge-test-macos'):
+        if build.get('fileWorkflowId') != 'charge-test-macos':
             continue
         build_commit = (build.get('commit') or {}).get('hash')
-        candidates.append((build_commit == commit, build.get('createdAt') or '', build))
+        if build_commit == commit:
+            candidates.append((build.get('createdAt') or '', build))
     if not candidates:
         raise SystemExit(f'no finished charge-test-macos build found for app {app_id} commit {commit}')
-    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return candidates[0][2]['_id']
+    return max(candidates, key=lambda item: item[0])[1]['_id']
 
 
 def main():
@@ -79,9 +79,10 @@ def main():
     if build.get('status') != 'finished':
         raise SystemExit(f'macOS build {build_id} is not finished: {build.get("status")}')
     build_commit = (build.get('commit') or {}).get('hash')
-    if build_commit != commit:
-        print(f'note: macOS build commit {build_commit} differs from checkout {commit}; '
-              'verifying by ShengBattmgr.c and pack hashes', flush=True)
+    if build_commit != commit or build.get('fileWorkflowId') != 'charge-test-macos':
+        raise SystemExit('macOS 构建的提交或工作流与本次打包不符')
+    if args.app_id and build.get('appId') != args.app_id:
+        raise SystemExit('macOS 构建与已配置的应用不符')
 
     args.stage.mkdir(parents=True, exist_ok=True)
     args.artifacts.mkdir(parents=True, exist_ok=True)
@@ -121,22 +122,11 @@ def main():
                 verification = json.loads(target.read_text())
     if found_tar is None:
         raise SystemExit('charge-pack.tar.zst not found in macOS build artifact bundle')
-    recorded_sha = None
-    sha_file = extracted / 'cm-artifacts' / 'charge-pack.tar.zst.sha256'
-    if sha_file.is_file():
-        recorded_sha = sha_file.read_text().split()[0]
-        if recorded_sha != sha(found_tar):
-            raise SystemExit(f'charge-pack.tar.zst sha mismatch: {sha(found_tar)} != {recorded_sha}')
-    print(f'charge-pack.tar.zst sha256={sha(found_tar)} (recorded={recorded_sha})', flush=True)
-    if verification is None:
-        raise SystemExit('verification/verification.json not found in macOS artifact bundle')
-    if not verification.get('ok'):
-        raise SystemExit('macOS build verification did not pass')
-    source = verification.get('source') or {}
-    checkout_source_sha = sha(args.repo / 'package/ShengBattmgr.c')
-    if source.get('sha256') != checkout_source_sha:
-        raise SystemExit(f'verification source sha {source.get("sha256")} != checkout ShengBattmgr.c {checkout_source_sha}')
-    print(f'verified ShengBattmgr.c sha256={source.get("sha256")}', flush=True)
+    sha_file = found_tar.with_name('charge-pack.tar.zst.sha256')
+    if not sha_file.is_file() or sha_file.read_text().split()[0] != sha(found_tar):
+        raise SystemExit('构建归档的 SHA-256 缺失或不一致')
+    if not verification or not verification.get('ok') or verification.get('commit') != commit:
+        raise SystemExit('macOS 构建校验未通过或不属于本次提交')
 
     # Copy macOS-stage reports/logs/tests/provenance into this build's cm-artifacts.
     mac_art = extracted / 'cm-artifacts'
@@ -156,21 +146,21 @@ def main():
         subprocess.run(['tar', '-xf', '-', '-C', str(args.repo)], stdin=zstd.stdout, check=True)
         if zstd.wait() != 0:
             raise SystemExit('zstd extraction failed')
-    pack_json = args.repo / 'pack/0.1.7/pack.json'
+    pack_json = args.repo / 'pack/0.1.8/pack.json'
     if not pack_json.is_file():
-        raise SystemExit('pack/0.1.7/pack.json missing after extraction')
+        raise SystemExit('pack/0.1.8/pack.json missing after extraction')
     info = json.loads(pack_json.read_text())
     expected = verification.get('pack') or {}
-    if expected.get('pack_json_sha256') and expected['pack_json_sha256'] != sha(pack_json):
+    if expected.get('pack_json_sha256') != sha(pack_json):
         raise SystemExit('pack.json in the transferred pack differs from the macOS build verification')
     bad = [name for name, digest in (info.get('files') or {}).items()
-           if not (args.repo / 'pack/0.1.7' / name).is_file() or sha(args.repo / 'pack/0.1.7' / name) != digest]
+           if not (args.repo / 'pack/0.1.8' / name).is_file() or sha(args.repo / 'pack/0.1.8' / name) != digest]
     if bad:
         raise SystemExit(f'pack files failed hash verification: {bad}')
     edk2 = sorted((args.repo / 'UniXNU/out/feeds').glob('mu_basecore-*')) if (args.repo / 'UniXNU/out/feeds').is_dir() else []
     if not edk2:
         raise SystemExit('UniXNU/out/feeds/mu_basecore-* missing after extraction')
-    print(f'pack/0.1.7 staged and verified; edk2={edk2[0]}', flush=True)
+    print(f'pack/0.1.8 staged and verified; edk2={edk2[0]}', flush=True)
 
 
 if __name__ == '__main__':

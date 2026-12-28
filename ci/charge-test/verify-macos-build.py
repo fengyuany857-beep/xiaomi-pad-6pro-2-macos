@@ -1,208 +1,210 @@
 #!/usr/bin/env python3
-"""Verify that the patched package/ShengBattmgr.c was compiled into the final macOS boot payload.
-
-Checks the build reports, the fresh ShengBattmgr.o object, the link archive containing it, the
-final boot/payload images, and the installer pack derived from the same build.
-"""
+"""解包核对内核、启动镜像、安装包和最终安装器的充电代码。"""
 import argparse
 import hashlib
+import importlib.util
 import json
+import os
+import struct
 import subprocess
 import sys
-import time
+import tempfile
+import zlib
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'scripts'), str(ROOT / 'installer/tablet')]
+import payload
+import start_image
+
+KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
+VERSION = '0.1.8'
+SOURCES = {
+    'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
+}
+MEMBERS = {'ShengBattmgr': 'ShengBattmgr.o', 'ShengBattery': 'ShengBattery.late.o'}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def sha(path):
-    digest = hashlib.sha256()
-    with open(path, 'rb') as stream:
-        for block in iter(lambda: stream.read(4 * 1024 * 1024), b''):
-            digest.update(block)
-    return digest.hexdigest()
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def iso(seconds):
-    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(seconds))
-
-
-def contains(path, needle):
-    with open(path, 'rb') as stream:
-        tail = b''
-        while True:
-            block = stream.read(4 * 1024 * 1024)
-            if not block:
-                return False
-            if needle in tail + block:
-                return True
-            tail = block[-len(needle):]
-
-
-def describe(path):
-    stat = path.stat()
-    return dict(path=str(path), size=stat.st_size, sha256=sha(path), mtime=iso(stat.st_mtime), mtime_epoch=int(stat.st_mtime))
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f'FAIL {message}')
 
 
 def ar_members(path):
-    """Read an ar archive without relying on the host ar tool (GNU and BSD member names)."""
+    """读取 BSD 扩展成员名和普通短名。"""
     data = path.read_bytes()
-    if not data.startswith(b'!<arch>' + bytes([10])):
-        return {}
-    result, at = {}, 8
-    while at + 60 <= len(data):
+    require(data.startswith(b'!<arch>\n'), '静态归档头无效')
+    members, at = {}, 8
+    while at < len(data):
         header = data[at:at + 60]
-        if header[58:60] != bytes([96, 10]):
-            break
-        name = header[0:16].decode('utf-8', 'replace').strip()
-        size_text = header[48:58].decode('ascii', 'replace').strip()
-        size = int(size_text or 0)
+        require(header[58:60] == b'`\n', '静态归档成员头无效')
+        name = header[:16].decode().strip()
+        size = int(header[48:58])
         body = data[at + 60:at + 60 + size]
+        require(size == len(body), '静态归档成员截断')
         at += 60 + size + (size & 1)
         if name.startswith('#1/'):
-            length = int(name[3:])
-            name = body[:length].decode('utf-8', 'replace').rstrip('\x00')
-            body = body[length:]
-        else:
-            name = name.rstrip('/')
-        result[Path(name).name] = body
-    return result
+            n = int(name[3:])
+            name, body = body[:n].rstrip(b'\0').decode(), body[n:]
+        members[name.rstrip('/')] = body
+    return members
+
+
+def check_kernel(image, revisions):
+    require(image[:4] == b'\xcf\xfa\xed\xfe', '缺少 Mach-O 内核头')
+    for stem, revision in revisions.items():
+        require(revision.encode() + b'\0' in image, f'内核缺少 {stem} 的源码标识')
+    return digest(image)
+
+
+def check_volume(image, revisions):
+    fat = payload.Fat(image)
+    kernel = check_kernel(fat.read(KERNEL), revisions)
+    addon = fat.read(KERNEL + '.gpuaddon')
+    require(addon[:8] == b'NGPUADD2', '启动负载缺少 MiPadTools 所在的附加包')
+    count, _, end = struct.unpack_from('<IIQ', addon, 8)
+    at = 24
+    for _ in range(count):
+        n, _, size, compressed = struct.unpack_from('<IIQQ', addon, at)
+        at += 24
+        name = addon[at:at + n].rstrip(b'\0')
+        at += (n + 7) & ~7
+        if name.startswith(b'Applications/MiPadTools.app/Contents/MacOS/'):
+            executable = zlib.decompress(addon[at:at + compressed])
+            require(len(executable) == size and b'LiuqinBatterySOCValid\0' in executable
+                    and b'panel.power.val.adapter\0' in executable, '启动负载内的 MiPadTools 缺少遥测修订')
+            return {'kernel': kernel, 'MiPadTools': digest(executable)}
+        at += (compressed + 7) & ~7
+        require(at <= end == len(addon), '附加包成员超出范围')
+    require(False, '启动负载内缺少 MiPadTools 可执行文件')
+
+
+def read_installer_pack(image, folder):
+    """仅读取安装器 initrd 中打包的文件。"""
+    spec = importlib.util.spec_from_file_location('build_installer', ROOT / 'scripts/build-installer.py')
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    ramdisk = start_image.boot_parts(image.read_bytes())[2]
+    result = subprocess.run(['zstd', '-qdc'], input=ramdisk, capture_output=True, check=True)
+    installer.unpack_cpio(result.stdout, folder, lambda name: name.startswith('pack/'))
+    return folder / 'pack'
+
+
+def verify_installer(image, expected, version=VERSION):
+    with tempfile.TemporaryDirectory(dir=image.parent) as folder:
+        pack = read_installer_pack(image, Path(folder))
+        info = json.loads((pack / 'pack.json').read_text())
+        require(info['version'] == version, '安装器内版本与候选版本不符')
+        require(info['payload_sha256'] == expected['payload_sha256'], '安装器内的负载哈希有变化')
+        require(info['files'] and all(sha(pack / name) == value for name, value in info['files'].items()),
+                '安装器内的文件与其清单不符')
+        require(all(info['files'].get(name) == value for name, value in expected['files'].items()),
+                '安装器内的文件与已解包验证的 macOS 阶段不符')
+        require(all(sha(pack / name) == value for name, value in expected['seed'].items()), '安装器内的种子哈希异动')
+    return {'installer_sha256': sha(image), 'bytes': image.stat().st_size,
+            'payload_sha256': info['payload_sha256']}
+
+
+def verify_build(args):
+    work = args.mipad / 'UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos'
+    tree = work / 'tree'
+    build = tree / 'build/native-legacy-display'
+    source_hashes = {name: sha(args.source / 'package' / name)
+                     for names in SOURCES.values() for name in names}
+    revisions = {stem: f'liuqin-{stem}-' + digest(b''.join(bytes.fromhex(source_hashes[name]) for name in names))
+                 for stem, names in SOURCES.items()}
+    report = json.loads((build / 'build-report.json').read_text())
+    require(report['battery_revisions'] == revisions, '构建报告的源码标识不一致')
+    for name, value in source_hashes.items():
+        key = f'kits/sheng/{name}'
+        require(sha(tree / key) == value == report['source_sha256'][key], f'生成树或构建报告的 {name} 不一致')
+    archive = build / 'libNativeLegacyDisplay.late.a'
+    require(sha(archive) == report['archive_sha256'], '链接归档和构建报告不符')
+    members = ar_members(archive)
+    for stem, name in MEMBERS.items():
+        obj = build / 'board' / name
+        require(obj.stat().st_mtime >= args.started - 5, f'{name} 编译时间早于本次构建')
+        require(members.get(name) == obj.read_bytes() and revisions[stem].encode() + b'\0' in members[name],
+                f'链接归档缺少本轮编译的 {name}')
+
+    linked, volume, boot = [work / p for p in ('kernel/kernel.macho', 'payload/payload.img', 'boot/boot.img')]
+    require(all(p.stat().st_mtime >= args.started - 5 for p in (linked, volume, boot)), '启动文件早于本次构建')
+    linked_sha = check_kernel(linked.read_bytes(), revisions)
+    about = json.loads(volume.with_suffix('.json').read_text())
+    require(about['kernel_sha256'] == linked_sha and about['payload_sha256'] == sha(volume), '负载清单与实际文件不符')
+    fat = volume.read_bytes()
+    status = check_volume(fat, revisions)
+    require(status['kernel'] == about['payload_kernel_sha256'], '负载内核与清单不符')
+    build_tools = args.mipad / 'tools'
+    os.environ['PATH'] = os.pathsep.join(str(build_tools / p) for p in ('env/bin', 'bin')) + os.pathsep + os.environ['PATH']
+    core = args.mipad / 'UniXNU'
+    spec = importlib.util.spec_from_file_location('ramdisk', core / 'scripts/unixnu/ramdisk.py')
+    ramdisk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ramdisk)
+    raw, tail, page = start_image.macos_kernel(boot.read_bytes())
+    front, packed = payload.split(raw)
+    with tempfile.TemporaryDirectory(dir=args.out) as folder:
+        compressed, decoded = Path(folder, 'compressed'), Path(folder, 'decoded')
+        compressed.write_bytes(packed)
+        ramdisk.decode(compressed, decoded, core)
+        require(sha(decoded) == about['payload_sha256'], '启动镜像内的 FAT 负载与验证过的负载镜像不符')
+
+    pack = args.mipad / 'pack' / VERSION
+    manifest = pack / 'pack.json'
+    info = json.loads(manifest.read_text())
+    require(info['version'] == VERSION, '安装包版本不符')
+    require(all(sha(pack / name) == value for name, value in info['files'].items()), '安装包成员与清单不符')
+    require(all((pack / name).read_bytes() == data for name, data in
+                [('front.bin', front), ('tail.dtb', tail), ('page.bin', page)]), '安装包引导部分与启动镜像不符')
+    reference = args.mipad / 'UniXNU/out/ipsw/26C5035r/kernelcache.decompressed'
+    decoded = subprocess.run(['zstd', '-qdc', '--long=31', f'--patch-from={reference}', pack / 'payload.zst'],
+                             capture_output=True, check=True).stdout
+    require(digest(decoded) == info['payload_sha256'], '安装包解压后的负载与清单不符')
+    unseeded = payload.Fat(fat)
+    unseeded.write(payload.SEED, b'')
+    require(digest(unseeded.v) == info['payload_sha256'], '安装包负载与去除种子的启动负载不符')
+    require(check_volume(decoded, revisions) == status, '安装包的内核或 MiPadTools 内容有变化')
+    seed = {p.relative_to(pack).as_posix(): sha(p) for p in sorted((pack / 'seed').rglob('*')) if p.is_file()}
+    require(bool(seed), '安装包缺少种子')
+    return dict(
+        ok=True, status='PASS', commit=subprocess.check_output(['git', '-C', args.source, 'rev-parse', 'HEAD'], text=True).strip(),
+        source_hashes=source_hashes, revisions=revisions, archive_sha256=sha(archive),
+        final_files={'kernel_sha256': linked_sha, 'payload_sha256': about['payload_sha256'], 'boot_sha256': sha(boot),
+                     'payload_contents_sha256': status},
+        pack={'pack_json_sha256': sha(manifest), 'files': info['files'], 'payload_sha256': info['payload_sha256'], 'seed': seed},
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--mipad', type=Path, required=True)
-    parser.add_argument('--source', type=Path, required=True)
-    parser.add_argument('--started', type=int, required=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mipad', type=Path)
+    parser.add_argument('--source', type=Path)
+    parser.add_argument('--started', type=int)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--installer', type=Path)
+    parser.add_argument('--stage-report', type=Path)
     args = parser.parse_args()
-    out = args.out
-    (out / 'verification').mkdir(parents=True, exist_ok=True)
-    checks = []
-
-    def check(name, ok, detail='', required=True):
-        ok = bool(ok)
-        checks.append(dict(name=name, ok=ok, required=required, detail=str(detail)))
-        print(f'{"PASS" if ok else ("WARN" if not required else "FAIL")}: {name}: {detail}', flush=True)
-        return ok
-
-    source = args.source / 'package/ShengBattmgr.c'
-    check('patched source exists', source.is_file(), source)
-    source_sha = sha(source)
-    print(f'ShengBattmgr.c sha256 = {source_sha}', flush=True)
-
-    # 1. The generated build tree must expose the patched package directory as kits/sheng.
-    tree_candidates = sorted((args.mipad / 'UniXNU/out').glob('**/tree/kits/sheng'))
-    tree_matches = []
-    for tree_pkg in tree_candidates:
-        candidate = tree_pkg / 'ShengBattmgr.c'
-        if candidate.is_file() and sha(candidate) == source_sha:
-            resolved = candidate.resolve()
-            tree_matches.append((tree_pkg, str(resolved)))
-    check('build tree kits/sheng/ShengBattmgr.c is the patched source', bool(tree_matches),
-          tree_matches or [str(p) for p in tree_candidates])
-
-    # 2. The freshly compiled object must exist and be newer than the build start.
-    objects = sorted((args.mipad / 'UniXNU/out').glob('**/ShengBattmgr.o'))
-    check('ShengBattmgr.o object exists', bool(objects), [str(p) for p in objects])
-    fresh_objects = [p for p in objects if p.stat().st_mtime >= args.started - 5]
-    check('ShengBattmgr.o was compiled during this build', bool(fresh_objects),
-          [f'{describe(p)} (build started {iso(args.started)})' for p in objects])
-    object_info = [describe(p) for p in objects]
-    object_sha = sha(fresh_objects[0]) if fresh_objects else ''
-
-    # 3. Build report and link archive must carry the freshly built object.
-    report_files = sorted((args.mipad / 'UniXNU/out').glob('**/build-report.json'))
-    reports = []
-    for report_path in report_files:
-        try:
-            report = json.loads(report_path.read_text())
-        except Exception:
-            continue
-        reports.append((report_path, report))
-    check('build-report.json exists', bool(reports), [str(p) for p, _ in reports])
-    archives = sorted((args.mipad / 'UniXNU/out').glob('**/libNativeLegacyDisplay.late.a'))
-    check('libNativeLegacyDisplay.late.a exists', bool(archives), [str(p) for p in archives])
-    archive_members = []
-    archive_member_sha = ''
-    if archives:
-        members = ar_members(archives[0])
-        archive_members = sorted(members)
-        if 'ShengBattmgr.o' in members:
-            archive_member_sha = hashlib.sha256(members['ShengBattmgr.o']).hexdigest()
-    check('link archive contains ShengBattmgr.o', any(Path(m).name == 'ShengBattmgr.o' for m in archive_members),
-          archive_members)
-    check('archive member ShengBattmgr.o equals freshly compiled object', bool(object_sha) and archive_member_sha == object_sha,
-          f'member={archive_member_sha} object={object_sha}')
-    archive_sha = sha(archives[0]) if archives else ''
-    matching_reports = [str(p) for p, report in reports if archive_sha and report.get('archive_sha256') == archive_sha]
-    check('build-report archive_sha256 matches link archive', bool(matching_reports),
-          f'actual={archive_sha} matching={matching_reports} all={[(str(p), report.get("archive_sha256")) for p, report in reports]}')
-
-    # 4. Final kernel, payload and boot image are newer than the build start and carry the board driver.
-    work = args.mipad / 'UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos'
-    final_files = {}
-    for label, relative in (('kernel', 'kernel/kernel.macho'), ('payload', 'payload/payload.img'), ('boot', 'boot/boot.img')):
-        path = work / relative
-        check(f'final {label} exists', path.is_file(), path)
-        if not path.is_file():
-            continue
-        info = describe(path)
-        info['contains_sheng_battmgr_receive'] = contains(path, b'sheng_battmgr_receive')
-        info['contains_check_limit'] = contains(path, b'check_limit')
-        final_files[label] = info
-        check(f'final {label} was produced during this build', path.stat().st_mtime >= args.started - 5,
-              f'{path} mtime={info["mtime"]} build_start={iso(args.started)}')
-    check('final payload carries sheng_battmgr_receive symbol', bool(final_files.get('payload', {}).get('contains_sheng_battmgr_receive')
-          or final_files.get('kernel', {}).get('contains_sheng_battmgr_receive')),
-          {k: {kk: vv for kk, vv in v.items() if kk.startswith('contains')} for k, v in final_files.items()}, required=False)
-
-    # 5. Installer pack: all files listed in pack.json match their hashes.
-    pack = args.mipad / 'pack/0.1.7'
-    pack_json = pack / 'pack.json'
-    check('pack/0.1.7/pack.json exists', pack_json.is_file(), pack_json)
-    pack_info = {}
-    parent_info = {}
-    if pack_json.is_file():
-        info = json.loads(pack_json.read_text())
-        bad = []
-        for name, digest in (info.get('files') or {}).items():
-            target = pack / name
-            if not target.is_file() or sha(target) != digest:
-                bad.append(name)
-        check('all pack.json file hashes match pack/0.1.7', not bad, bad or f'{len(info.get("files") or {})} files')
-        pack_info = dict(pack_json=str(pack_json), pack_json_sha256=sha(pack_json),
-                         version=info.get('version'), files=info.get('files'),
-                         payload_sha256=info.get('payload_sha256'))
-    parent_json = pack.parent / '0.1.7.json'
-    if parent_json.is_file():
-        parent_info = describe(parent_json)
-
-    result = dict(
-        title='基于 0.1.7 的充电测试版',
-        started_utc=iso(args.started),
-        source=describe(source),
-        build_reports=[dict(path=str(rp), archive_sha256=report.get('archive_sha256'),
-                            compiled_object_sha256=report.get('compiled_object_sha256'))
-                       for rp, report in reports],
-        objects=object_info,
-        archive=describe(archives[0]) if archives else None,
-        archive_contains_shengbattmgr_o=any(Path(m).name == 'ShengBattmgr.o' for m in archive_members),
-        final_files=final_files,
-        pack=pack_info,
-        pack_record=parent_info,
-        checks=checks,
-        ok=all(item['ok'] for item in checks if item.get('required', True)),
-    )
-    (out / 'verification' / 'verification.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
-    lines = ['# 基于 0.1.7 的充电测试版 — ShengBattmgr.c 编译进入启动负载核对', '',
-             f'- build start (UTC): {iso(args.started)}',
-             f'- patched package/ShengBattmgr.c sha256: `{source_sha}`',
-             f'- result: **{"PASS" if result["ok"] else "FAIL"}**', '']
-    for item in checks:
-        lines.append(f'- [{"x" if item["ok"] else " "}] {item["name"]}: {item["detail"]}')
-    lines += ['', '## 最终启动负载与 pack', '', '```json', json.dumps(dict(final_files=final_files, pack=pack_info), indent=2, ensure_ascii=False), '```', '']
-    (out / 'verification' / 'verification.md').write_text('\n'.join(lines))
-    if not result['ok']:
-        sys.exit(1)
+    args.out.mkdir(parents=True, exist_ok=True)
+    if args.installer:
+        expected = json.loads(args.stage_report.read_text())
+        require(expected.get('ok'), 'macOS 阶段未通过')
+        result = verify_installer(args.installer, expected['pack'])
+        output = 'installer-contents.json'
+    else:
+        result = verify_build(args)
+        output = 'verification.json'
+    (args.out / output).write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
+    print('PASS 已解包并校验', output)
 
 
 if __name__ == '__main__':

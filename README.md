@@ -14,6 +14,8 @@
 
 ## 支持状态
 
+P0 充电候选版正在验证固件属性、输入功率和净充电。查看[充电记录与实机验证计划](docs/POWER-P0.md)。
+
 ✅ 支持　🟡 部分支持　❌ 暂不支持
 
 以下都来自同一台平板（12 GB + 256 GB，华星屏），先从电脑临时启动过 35 次，再用安装包装好、自己开机；别的容量和屏幕没有试过。记录在 [reports/ram-starts.md](reports/ram-starts.md) 和 [reports/installer-runs.md](reports/installer-runs.md)。

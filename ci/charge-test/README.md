@@ -40,3 +40,7 @@ python3 scripts/prepare-macos-install.py --page-size 16k
 ```
 
 0.1.7 的 `unixnu` 在读取 `uefi-sheng/Resources/Configs/liuqin.toml` 后才执行 `[firmware].preflight`，而该文件由 `scripts/prepare-uefi-overlay.py` 复制，因此流水线在 `pack` 前按 `board.toml` 的顺序补跑 `prepare-uefi-overlay.py`、`build-liuqin-dtb.py`、`check-liuqin.py`（不改上游脚本）。其余仍使用 0.1.7 自带的 `scripts/build-mac.sh tools/sources/images/driver/system/pack 0.1.7`、`scripts/make-installer-pack.py` 与 `scripts/build-installer.py` 及固定依赖锁。
+
+## P0 候选版 0.1.8
+
+候选版沿用以上私有双阶段工作流。先运行 `charge-test-macos`，后在相同提交运行 `charge-test-package` 或 `charge-test-linux`。第一阶段验证内核、启动镜像和差分负载都包含本次编译的驱动，第二阶段从最终安装器中解包核对负载。旧的 0.1.7 中间包会被拒绝。实机验证前保持候选构建为私有，记录要求见 [P0 记录](../../docs/POWER-P0.md)。

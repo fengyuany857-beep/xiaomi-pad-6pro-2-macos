@@ -3,9 +3,7 @@
  * opcode); a property read is a request {battery 0, property, 0} answered by {property, value, result}; the DSP also sends notifications
  * when something changed. This is the message codec, the refresh cycle (one request in flight, the next one only when it is answered
  * or the owner's timer gives up on it) and the mapping to what iOS reads from a power source. No I/O, no waits: the owner sends the
- * bytes and feeds back what arrives. Charging itself stays with the DSP firmware; settings written here are keyboard attachment and the USB input current
- * limit on a computer's port, which the firmware keeps low until the host side asks for more (as a USB device stack does once the
- * port configured it). */
+ * bytes and feeds back what arrives. 充电和 USB 输入限流由本机固件管理。 */
 #ifndef SHENG_BATTMGR_H
 #define SHENG_BATTMGR_H
 #include <stdint.h>
@@ -42,42 +40,36 @@ enum {
 typedef struct {
     int32_t value[BmFields];
     uint32_t valid;               /* bit per field in the latest refresh */
-    uint32_t charge_known;        /* last successful status/USB-online readings survive transient errors */
-    uint8_t cursor, in_flight, enabled, slow_due;
+    uint8_t cursor, in_flight, enabled, slow_due, supply_changed, supply_stale;
     uint32_t cycles_done, responses, notifications, errors, timeouts, ignored;
     uint32_t refresh_wanted;      /* a notification asked for a new cycle while one ran */
     int last_timeout;             /* the field the last timeout skipped, -1 none */
-    /* the input current limit on a computer's port: what a standard port (SDP) gets, 0 to leave the firmware's; the port type the
-     * tries count for; the value due to be sent, the one in flight, tries for this port type, sets the firmware took, the last result
-     * (the firmware's, or -60 timed out) */
-    uint32_t sdp_limit_ua;
-    int32_t limit_port;
-    uint32_t limit_due, limit_in_flight, limit_tries, limit_sets;
-    int32_t limit_result;
     int8_t keyboard_wanted, keyboard_acked, keyboard_in_flight; /* -1 unknown/none, 0 detached, 1 attached */
     uint8_t keyboard_tries;
     uint32_t keyboard_sets;
     int32_t keyboard_result;
 } ShengBattmgr;
 
-/* What a power source shows. Temperatures are hundredths of a degree Celsius, as the firmware reports them. The charge comes from the
- * board's two fuel gauges (remaining over full, both summed) when they answer, else from the battery's capacity property; the board
- * reports the current with discharge positive, the power source with charge positive. */
+/* 百分比来自标准电池属性。电池电流以充电为正，电压和电流读数各有有效标记。 */
 typedef struct {
-    int present, external, charging, fully_charged, critical;
+    int present, present_known, external, charging, fully_charged;
     int percent;                  /* 0..100 */
     int charge_known;             /* percent comes from a reading, not a default */
     int external_known, status_known; /* unknown charger state must not publish a disconnect */
+    int voltage_known, current_known;
     int voltage_mv, current_ma;   /* current: positive while the battery takes charge */
     int temperature, temperature_valid;  /* valid: a reading in the range a battery can have */
     int raw_mah, full_mah, design_mah, cycles;
     int time_to_empty_min, time_to_full_min;  /* -1 unknown */
     uint32_t adapter_family;      /* kIOPSFamilyCode value, 0 when no adapter */
-    int adapter_mv, adapter_ma, adapter_watts;
+    int adapter_ma, adapter_watts;
+    int input_known, input_mv, input_ma;
+    int suspend_known, input_suspended;
 } ShengBatterySnapshot;
 
 enum {BmIgnored = 0, BmAnswer = 1, BmCycleDone = 2, BmNotified = 3, BmEnabled = 4};
 
+const char *sheng_battmgr_revision(void);
 void sheng_battmgr_init(ShengBattmgr *b);
 /* Queue the latest cover state. Calls are serialized by the battery work loop. */
 void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);
@@ -85,10 +77,11 @@ void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);
 uint32_t sheng_battmgr_enable_request(uint8_t out[SHENG_BATTMGR_ENABLE_BYTES]);
 /* Starts a refresh cycle (no effect while one runs: it is remembered and runs after). slow: also the fields that hardly change. */
 void sheng_battmgr_refresh(ShengBattmgr *b, int slow);
-/* The next request: the latest keyboard state, a due input current limit, or the running cycle's next field; 0 when nothing is to be
- * sent now (one in flight, or nothing due). */
+/* 电源事件作废跨事件的 USB 采样，并安排新一轮采样。 */
+void sheng_battmgr_supply_changed(ShengBattmgr *b, int slow);
+/* 若没有等待回包的请求，取下一条键盘同步或属性读取请求。 */
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES]);
-/* The owner's request timer ran out: the field is skipped (a limit set counts as tried). */
+/* The owner's request timer ran out: the field is skipped. */
 void sheng_battmgr_timeout(ShengBattmgr *b);
 /* A message from the channel; returns one of the Bm* results. */
 int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length);
