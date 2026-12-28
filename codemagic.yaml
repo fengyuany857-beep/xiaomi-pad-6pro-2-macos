@@ -40,7 +40,10 @@ workflows:
           xcrun --sdk iphoneos --show-sdk-version || true
           echo "=== tools ==="
           python3 --version
+          python3 -m pip --version || true
           command -v clang cc git curl brew make
+          command -v docker zig ld.lld llvm-objcopy dpkg-deb fdtput zstd || true
+          brew --version | head -2 || true
           git --version
           if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD_OK"; else echo "SUDO_NEEDS_PASSWORD"; fi
           echo "=== network ==="
@@ -256,7 +259,7 @@ workflows:
       groups:
         - charge-test
       vars:
-        CODEMAGIC_APP_ID: 6b32665b48d828567606cf20
+        CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
         CHARGE_TEST_TITLE: "基于 0.1.7 的充电测试版"
     scripts:
       - name: Install Linux packaging dependencies
@@ -328,6 +331,140 @@ workflows:
             echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
             echo "- installer.img sha256: $(cat "$ART/installer.img.sha256" | awk '{print $1}')"
             echo "- installer.img bytes: $(stat -c %s "$ART/installer.img")"
+            echo "- installer.json:"
+            cat "$ART/installer.json"
+            echo
+            echo "- verification:"
+            cat "$ART/macos-stage/verification/verification.md" 2>/dev/null || cat "$ART/verification/verification.md" 2>/dev/null || true
+          } > "$ART/DELIVERY-基于 0.1.7 的充电测试版.md"
+          cat "$ART/DELIVERY-基于 0.1.7 的充电测试版.md"
+    artifacts:
+      - cm-artifacts/installer.img
+      - cm-artifacts/installer.json
+      - cm-artifacts/installer.img.sha256
+      - cm-artifacts/DELIVERY-基于 0.1.7 的充电测试版.md
+      - cm-artifacts/logs/*
+      - cm-artifacts/verification/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/macos-stage/logs/*
+      - cm-artifacts/macos-stage/logs/unixnu/*
+      - cm-artifacts/macos-stage/test-results/*
+      - cm-artifacts/macos-stage/provenance/*
+      - cm-artifacts/macos-stage/verification/*
+
+  charge-test-package:
+    name: 基于 0.1.7 的充电测试版 - macOS 交叉组装 installer.img
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - charge-test
+      vars:
+        CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
+        CHARGE_TEST_TITLE: "基于 0.1.7 的充电测试版"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Install cross-packaging tools (Zig, dpkg, dtc, fontTools)
+        script: |
+          set -euo pipefail
+          brew install zig dpkg dtc zstd
+          command -v zig dpkg-deb fdtput zstd
+          zig version
+          dpkg-deb --version | head -1
+          PY=python3
+          if ! "$PY" -c 'import sys; assert sys.version_info >= (3, 11)' 2>/dev/null; then
+            brew install python@3.13
+            PY="$(brew --prefix python@3.13)/bin/python3.13"
+          fi
+          "$PY" --version
+          "$PY" -m venv "$HOME/pkg-venv"
+          "$HOME/pkg-venv/bin/pip" install --quiet fonttools
+          "$HOME/pkg-venv/bin/python" -c "import tomllib, fontTools; print('fontTools OK')"
+      - name: Fetch and verify macOS pack artifact
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/logs" "$CM_BUILD_DIR/cm-artifacts/provenance" "$CM_BUILD_DIR/cm-artifacts/verification" "$CM_BUILD_DIR/cm-artifacts/test-results"
+          export PATH="$(brew --prefix)/bin:$PATH"
+          python3 "$CM_BUILD_DIR/ci/charge-test/fetch-pack-artifact.py" \
+            --repo "$CM_BUILD_DIR" --stage "$CM_BUILD_DIR/macos-stage" --artifacts "$CM_BUILD_DIR/cm-artifacts" \
+            2>&1 | tee "$CM_BUILD_DIR/cm-artifacts/logs/mac-package-fetch-pack.log"
+      - name: Build installer.img and installer.json with upstream build-installer.py (cross tools)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          cd "$CM_BUILD_DIR"
+          CROSS="$HOME/cross-bin"; mkdir -p "$CROSS"
+          export ZIG_BIN="$(command -v zig)"
+          cat > "$CROSS/aarch64-linux-gnu-gcc" <<'EOF'
+          #!/bin/bash
+          exec "${ZIG_BIN:?}" cc -target aarch64-linux-musl "$@"
+          EOF
+          cat > "$CROSS/clang" <<'EOF'
+          #!/bin/bash
+          args=()
+          for a in "$@"; do
+            if [ "$a" = "--target=aarch64-none-elf" ]; then args+=("-target" "aarch64-freestanding"); else args+=("$a"); fi
+          done
+          exec "${ZIG_BIN:?}" cc "${args[@]}"
+          EOF
+          cat > "$CROSS/ld.lld" <<'EOF'
+          #!/bin/bash
+          exec "${ZIG_BIN:?}" ld.lld "$@"
+          EOF
+          cat > "$CROSS/llvm-objcopy" <<'EOF'
+          #!/bin/bash
+          exec "${ZIG_BIN:?}" objcopy "$@"
+          EOF
+          chmod +x "$CROSS"/*
+          export PATH="$CROSS:$(brew --prefix)/bin:$PATH"
+          export CLANG="$CROSS/clang" LLD="$CROSS/ld.lld" OBJCOPY="$CROSS/llvm-objcopy"
+          "$CROSS/aarch64-linux-gnu-gcc" --version | head -1
+          "$CROSS/clang" --version | head -1
+          "$CROSS/ld.lld" --version | head -1
+          chmod +x scripts/build-start-stage.sh
+          EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "using pack/0.1.7 and edk2=$EDK2"
+          "$HOME/pkg-venv/bin/python" scripts/build-installer.py \
+            --pack pack/0.1.7 --edk2 "$EDK2" \
+            --changes "基于 0.1.7 的充电测试版：上游 0.1.7 (d51c107) 与 liuqin-0.1.7-usb-input-limit.patch (1ccd9c9) 的 USB 输入限流修复；仅作私有充电测试，实机功率待测。" \
+            installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+          img = Path('installer.img')
+          meta = json.loads(Path('installer.json').read_text())
+          digest = hashlib.sha256(img.read_bytes()).hexdigest()
+          assert meta['sha256'] == digest, (meta['sha256'], digest)
+          assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
+          assert meta['version'] == '0.1.7', meta['version']
+          assert '基于 0.1.7 的充电测试版' in meta.get('changes', ''), meta.get('changes')
+          art = Path('cm-artifacts')
+          (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
+          shutil.copy2(img, art / 'installer.img')
+          shutil.copy2('installer.json', art / 'installer.json')
+          check = dict(title='基于 0.1.7 的充电测试版', image='installer.img', size=img.stat().st_size,
+                       sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
+                       changes=meta.get('changes'), ok=True)
+          (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
+          print(json.dumps(check, indent=2, ensure_ascii=False))
+          PY
+          cp ci/charge-test/README.md ci/charge-test/liuqin-0.1.7-usb-input-limit.patch "$ART/provenance/"
+          cp installer.json "$ART/verification/installer.json"
+          ls -lh installer.img installer.json "$ART/installer.img.sha256"
+      - name: Summarize final delivery files
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          {
+            echo "# 基于 0.1.7 的充电测试版"
+            echo
+            echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb)"
+            echo "- patch: liuqin-0.1.7-usb-input-limit.patch (source commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c)"
+            echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            echo "- installer.img sha256: $(awk '{print $1}' "$ART/installer.img.sha256")"
+            echo "- installer.img bytes: $(stat -f %z "$ART/installer.img")"
             echo "- installer.json:"
             cat "$ART/installer.json"
             echo
