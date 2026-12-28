@@ -23,10 +23,10 @@
 
 未改动上游 `.github/workflows/` 或原构建脚本；新增：
 
-- `codemagic.yaml`：Codemagic 私有 App `xiaomi-pad-6pro-2-macos` 使用的流水线（macOS 负载编译 + Linux 安装包打包）。
+- `codemagic.yaml`：Codemagic 私有 App `xiaomi-pad-6pro-2-macos`（`6b326abf2ec2fb6a1d469886`）使用的流水线（`runner-probe`、macOS 负载编译 `charge-test-macos`、Linux 打包 `charge-test-linux`、macOS 交叉打包 `charge-test-package`）。
 - `ci/charge-test/liuqin-0.1.7-usb-input-limit.patch`：随附补丁原文件，用于来源记录。
 - `ci/charge-test/verify-macos-build.py`：核对 `ShengBattmgr.c` 已重新编译并进入最终启动负载的脚本。
-- `ci/charge-test/fetch-pack-artifact.py`：Linux 阶段取回并校验 macOS 阶段 `pack/0.1.7` 的脚本。
+- `ci/charge-test/fetch-pack-artifact.py`：打包阶段取回并校验 macOS 阶段 `pack/0.1.7` 的脚本。
 - `ci/charge-test/README.md`：本记录。
 
 CI 密钥仅保存在 Codemagic 的保密环境变量组 `charge-test`（`CM_API_TOKEN`）中，不写入仓库。
