@@ -12,7 +12,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 20
     environment:
-      xcode: latest
+      xcode: 26.6
       vars:
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -67,7 +67,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      xcode: latest
+      xcode: 26.6
       vars:
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
