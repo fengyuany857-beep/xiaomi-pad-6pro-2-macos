@@ -1,0 +1,32 @@
+# 基于 0.1.7 的充电测试版
+
+私有充电测试构建记录（不面向公开发布）。
+
+## 基线
+
+- 上游仓库：`https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos`
+- 发布标签：`0.1.7`
+- 基线提交：`d51c107c16dc8278d7a3c838b8062084a268e4fb`
+- 独立分支：`liuqin-macos-charge-test-0.1.7`
+- 私有仓库：`https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos`（私有）
+
+## 补丁来源
+
+- 附件补丁：`liuqin-0.1.7-usb-input-limit.patch`
+- 补丁 SHA-256：`55cbb58e8ef3ab6f9a4b4aeff1c36028139fae08d7df3816e83b505c52cfe033`
+- 原补丁提交：`1ccd9c972b948cd147d41555a495e3f4dc34f87c`（本地充电补丁提交）
+- 应用补丁后的本地提交见本分支历史。
+
+补丁目的：当固件已报告 Type-C、PD 或 PPS 时，防止驱动依据旧的适配器类型发送普通电脑 USB 口的限流请求；不提高固件功率上限。
+
+## 本次新增的 Codemagic 配置
+
+未改动上游 `.github/workflows/` 或原构建脚本；新增：
+
+- `codemagic.yaml`：Codemagic 私有 App `xiaomi-pad-6pro-2-macos` 使用的流水线（macOS 负载编译 + Linux 安装包打包）。
+- `ci/charge-test/liuqin-0.1.7-usb-input-limit.patch`：随附补丁原文件，用于来源记录。
+- `ci/charge-test/verify-macos-build.py`：核对 `ShengBattmgr.c` 已重新编译并进入最终启动负载的脚本。
+- `ci/charge-test/fetch-pack-artifact.py`：Linux 阶段取回并校验 macOS 阶段 `pack/0.1.7` 的脚本。
+- `ci/charge-test/README.md`：本记录。
+
+CI 密钥仅保存在 Codemagic 的保密环境变量组 `charge-test`（`CM_API_TOKEN`）中，不写入仓库。

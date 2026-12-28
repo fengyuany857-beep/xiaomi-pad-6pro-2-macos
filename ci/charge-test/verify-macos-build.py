@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Verify that the patched package/ShengBattmgr.c was compiled into the final macOS boot payload.
+
+Checks the build reports, the fresh ShengBattmgr.o object, the link archive containing it, the
+final boot/payload images, and the installer pack derived from the same build.
+"""
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def sha(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(4 * 1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def iso(seconds):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(seconds))
+
+
+def contains(path, needle):
+    with open(path, 'rb') as stream:
+        tail = b''
+        while True:
+            block = stream.read(4 * 1024 * 1024)
+            if not block:
+                return False
+            if needle in tail + block:
+                return True
+            tail = block[-len(needle):]
+
+
+def describe(path):
+    stat = path.stat()
+    return dict(path=str(path), size=stat.st_size, sha256=sha(path), mtime=iso(stat.st_mtime), mtime_epoch=int(stat.st_mtime))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--mipad', type=Path, required=True)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--started', type=int, required=True)
+    parser.add_argument('--out', type=Path, required=True)
+    args = parser.parse_args()
+    out = args.out
+    (out / 'verification').mkdir(parents=True, exist_ok=True)
+    checks = []
+
+    def check(name, ok, detail=''):
+        ok = bool(ok)
+        checks.append(dict(name=name, ok=ok, detail=str(detail)))
+        print(f'{"PASS" if ok else "FAIL"}: {name}: {detail}', flush=True)
+        return ok
+
+    source = args.source / 'package/ShengBattmgr.c'
+    check('patched source exists', source.is_file(), source)
+    source_sha = sha(source)
+    print(f'ShengBattmgr.c sha256 = {source_sha}', flush=True)
+
+    # 1. Build report: source_sha256 must record the patched source hash.
+    report_files = sorted((args.mipad / 'UniXNU/out').glob('**/build-report.json'))
+    matches = []
+    for report_path in report_files:
+        try:
+            report = json.loads(report_path.read_text())
+        except Exception:
+            continue
+        for name, digest in (report.get('source_sha256') or {}).items():
+            if Path(name).name == 'ShengBattmgr.c':
+                matches.append((report_path, name, digest, report))
+    check('build-report.json records ShengBattmgr.c', bool(matches), [str(m[0]) + ':' + m[1] for m in matches])
+    patched_matches = [m for m in matches if m[2] == source_sha]
+    check('build-report source_sha256 equals patched ShengBattmgr.c', bool(patched_matches),
+          [f'{m[0]} {m[2]}' for m in patched_matches] or [m[2] for m in matches])
+
+    # 2. The freshly compiled object must exist and be newer than the build start.
+    objects = sorted((args.mipad / 'UniXNU/out').glob('**/ShengBattmgr.o'))
+    check('ShengBattmgr.o object exists', bool(objects), [str(p) for p in objects])
+    fresh_objects = [p for p in objects if p.stat().st_mtime >= args.started - 5]
+    check('ShengBattmgr.o was compiled during this build', bool(fresh_objects),
+          [f'{describe(p)} (build started {iso(args.started)})' for p in objects])
+    object_info = [describe(p) for p in objects]
+
+    # 3. The link archive must contain ShengBattmgr.o, and its hash must match build-report.
+    archives = sorted((args.mipad / 'UniXNU/out').glob('**/libNativeLegacyDisplay.late.a'))
+    check('libNativeLegacyDisplay.late.a exists', bool(archives), [str(p) for p in archives])
+    archive_members = []
+    if archives:
+        try:
+            listing = subprocess.run(['/usr/bin/ar', '-t', str(archives[0])], capture_output=True, text=True, check=True).stdout
+        except Exception as error:
+            listing = ''
+            print(f'ar -t failed: {error}', flush=True)
+        archive_members = [line.strip() for line in listing.splitlines() if line.strip()]
+    check('link archive contains ShengBattmgr.o', any(Path(m).name == 'ShengBattmgr.o' for m in archive_members),
+          archive_members)
+    archive_sha = sha(archives[0]) if archives else ''
+    if patched_matches:
+        check('build-report archive_sha256 matches link archive', patched_matches[0][3].get('archive_sha256') == archive_sha,
+              f'report={patched_matches[0][3].get("archive_sha256")} actual={archive_sha}')
+
+    # 4. Final kernel, payload and boot image are newer than the build start and carry the board driver.
+    work = args.mipad / 'UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos'
+    final_files = {}
+    for label, relative in (('kernel', 'kernel/kernel.macho'), ('payload', 'payload/payload.img'), ('boot', 'boot/boot.img')):
+        path = work / relative
+        check(f'final {label} exists', path.is_file(), path)
+        if not path.is_file():
+            continue
+        info = describe(path)
+        info['contains_sheng_battmgr_receive'] = contains(path, b'sheng_battmgr_receive')
+        info['contains_check_limit'] = contains(path, b'check_limit')
+        final_files[label] = info
+        check(f'final {label} was produced during this build', path.stat().st_mtime >= args.started - 5,
+              f'{path} mtime={info["mtime"]} build_start={iso(args.started)}')
+    check('final payload carries sheng_battmgr_receive symbol', bool(final_files.get('payload', {}).get('contains_sheng_battmgr_receive')
+          or final_files.get('kernel', {}).get('contains_sheng_battmgr_receive')),
+          {k: {kk: vv for kk, vv in v.items() if kk.startswith('contains')} for k, v in final_files.items()})
+
+    # 5. Installer pack: all files listed in pack.json match their hashes.
+    pack = args.mipad / 'pack/0.1.7'
+    pack_json = pack / 'pack.json'
+    check('pack/0.1.7/pack.json exists', pack_json.is_file(), pack_json)
+    pack_info = {}
+    parent_info = {}
+    if pack_json.is_file():
+        info = json.loads(pack_json.read_text())
+        bad = []
+        for name, digest in (info.get('files') or {}).items():
+            target = pack / name
+            if not target.is_file() or sha(target) != digest:
+                bad.append(name)
+        check('all pack.json file hashes match pack/0.1.7', not bad, bad or f'{len(info.get("files") or {})} files')
+        pack_info = dict(pack_json=str(pack_json), pack_json_sha256=sha(pack_json),
+                         version=info.get('version'), files=info.get('files'),
+                         payload_sha256=info.get('payload_sha256'))
+    parent_json = pack.parent / '0.1.7.json'
+    if parent_json.is_file():
+        parent_info = describe(parent_json)
+
+    result = dict(
+        title='基于 0.1.7 的充电测试版',
+        started_utc=iso(args.started),
+        source=describe(source),
+        build_reports=[dict(path=str(rp), key=key, source_sha256=digest, archive_sha256=report.get('archive_sha256'),
+                            compiled_object_sha256=report.get('compiled_object_sha256'))
+                       for rp, key, digest, report in matches],
+        objects=object_info,
+        archive=describe(archives[0]) if archives else None,
+        archive_contains_shengbattmgr_o=any(Path(m).name == 'ShengBattmgr.o' for m in archive_members),
+        final_files=final_files,
+        pack=pack_info,
+        pack_record=parent_info,
+        checks=checks,
+        ok=all(item['ok'] for item in checks),
+    )
+    (out / 'verification' / 'verification.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
+    lines = ['# 基于 0.1.7 的充电测试版 — ShengBattmgr.c 编译进入启动负载核对', '',
+             f'- build start (UTC): {iso(args.started)}',
+             f'- patched package/ShengBattmgr.c sha256: `{source_sha}`',
+             f'- result: **{"PASS" if result["ok"] else "FAIL"}**', '']
+    for item in checks:
+        lines.append(f'- [{"x" if item["ok"] else " "}] {item["name"]}: {item["detail"]}')
+    lines += ['', '## 最终启动负载与 pack', '', '```json', json.dumps(dict(final_files=final_files, pack=pack_info), indent=2, ensure_ascii=False), '```', '']
+    (out / 'verification' / 'verification.md').write_text('\n'.join(lines))
+    if not result['ok']:
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
