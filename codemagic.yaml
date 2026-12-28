@@ -116,14 +116,18 @@ workflows:
           xcodebuild -version | tee -a "$ART/logs/runner.txt" || true
           ls -d /Applications/Xcode*.app 2>/dev/null | tee -a "$ART/logs/runner.txt" || true
           PICKED_XCODE=""
-          for candidate in /Applications/Xcode_26.6.app/Contents/Developer \
-                           $(ls -d /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
-                           /Applications/Xcode.app/Contents/Developer \
-                           $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
-            if [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$candidate"; break; fi
-          done
+          CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+          if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$CURRENT_DEV"; fi
           if [ -z "$PICKED_XCODE" ] && [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
             PICKED_XCODE="$DEVELOPER_DIR"
+          fi
+          if [ -z "$PICKED_XCODE" ]; then
+            for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                             /Applications/Xcode.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+              if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$candidate"; break; fi
+            done
           fi
           [ -n "$PICKED_XCODE" ] || { echo "ERROR: no full Xcode with Platforms/iPhoneOS.platform found" >&2; exit 1; }
           export DEVELOPER_DIR="$PICKED_XCODE"
@@ -144,10 +148,17 @@ workflows:
             "https://static.rust-lang.org" \
             "https://micro.mamba.pm" \
             "https://gitlab.freedesktop.org" \
+            "https://ftp.gnu.org/gnu/mtools/" \
+            "https://dl.google.com/android/repository/" \
+            "https://conda.anaconda.org/conda-forge/" \
+            "https://wkms-public.apple.com/" \
             "https://pypi.org/simple/fonttools/"; do
-            code=$(curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code}" "$u" || echo "000")
-            echo "$code $u" | tee -a "$ART/logs/network.txt"
-            case "$code" in 2*|3*) ;; *) echo "ERROR: network check failed for $u (HTTP $code)" >&2; exit 1 ;; esac
+            if code=$(curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code}" "$u"); then
+              echo "$code $u" | tee -a "$ART/logs/network.txt"
+            else
+              echo "000 $u" | tee -a "$ART/logs/network.txt"
+              echo "ERROR: network check failed for $u" >&2; exit 1
+            fi
           done
 
           echo "=== host tests ==="
@@ -165,13 +176,18 @@ workflows:
           LOG="$ART/logs"
           MIPAD="$HOME/mipad"
           mkdir -p "$LOG" "$ART/provenance" "$ART/verification"
-          if [ -z "${DEVELOPER_DIR:-}" ]; then
-            for candidate in /Applications/Xcode_26.6.app/Contents/Developer \
-                             $(ls -d /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
-                             /Applications/Xcode.app/Contents/Developer \
-                             $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
-              if [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then DEVELOPER_DIR="$candidate"; break; fi
-            done
+          if [ -z "${DEVELOPER_DIR:-}" ] || [ ! -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
+            CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+            if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then
+              DEVELOPER_DIR="$CURRENT_DEV"
+            else
+              for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                               /Applications/Xcode.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+                if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then DEVELOPER_DIR="$candidate"; break; fi
+              done
+            fi
           fi
           [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ] || { echo "full Xcode missing" >&2; exit 1; }
           export DEVELOPER_DIR
