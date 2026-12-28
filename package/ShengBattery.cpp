@@ -292,7 +292,8 @@ class ShengBattery : public IOPMPowerSource {
         for (unsigned i = 0; i < 4; ++i)
             if ((bm.valid >> bits[i]) & 1) flags |= (bm.value[bits[i]] != 0) << i | 1 << (i + 8);
         native_charger_stats[13] = flags;
-        native_charger_stats[14] = native_charger_stats[15] = 0;
+        native_charger_stats[14] = 0;
+        native_charger_stats[15] = 0;
         native_battery_raw[9] = bm.supply_stale;
     }
     void publish() {
