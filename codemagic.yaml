@@ -458,6 +458,13 @@ workflows:
           [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "missing clang in $LLVM_PREFIX"; exit 1; }
           [ -x "$LLVM_PREFIX/bin/llvm-objcopy" ] || { echo "missing llvm-objcopy in $LLVM_PREFIX"; exit 1; }
           [ -x "$LLD_PREFIX/bin/ld.lld" ] || { echo "missing ld.lld in $LLD_PREFIX"; exit 1; }
+          GTAR=""
+          for cand in "$(command -v gtar || true)" "$(brew --prefix gnu-tar)/bin/gtar" "$(brew --prefix)/bin/gtar" "$(brew --prefix)/opt/gnu-tar/bin/gtar" "$(brew --prefix)/Cellar/gnu-tar"/*/bin/gtar; do
+            if [ -n "$cand" ] && [ -x "$cand" ]; then GTAR="$cand"; break; fi
+          done
+          [ -x "$GTAR" ] || { echo "GNU tar (gtar) not found"; exit 1; }
+          ln -sf "$GTAR" "$CROSS/tar"
+          echo "using gnu tar: $GTAR"
           export PATH="$CROSS:$(brew --prefix)/bin:$PATH"
           export CLANG="$LLVM_PREFIX/bin/clang" LLD="$LLD_PREFIX/bin/ld.lld" OBJCOPY="$LLVM_PREFIX/bin/llvm-objcopy"
           "$CROSS/aarch64-linux-gnu-gcc" --version
