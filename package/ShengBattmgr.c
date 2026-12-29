@@ -28,10 +28,10 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmUsbCurrent] = {SHENG_BATTMGR_OP_USB_GET, 3, 0},
     [BmTimeToEmpty] = {SHENG_BATTMGR_OP_BATTERY_GET, 21, 0},
     [BmTimeToFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 20, 0},
-    /* 板级电量计诊断，低频轮询。 */
-    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x78, 1},
+    /* 板级电量计剩余容量常规轮询，避免快充期间 AppleRawCurrentCapacity 滞后冻结；满充容量仍低频轮询。 */
+    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x78, 0},
     [BmGauge1Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0x79, 1},
-    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x98, 1},
+    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x98, 0},
     [BmGauge2Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0x99, 1},
     [BmFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 18, 1},
     [BmDesign] = {SHENG_BATTMGR_OP_BATTERY_GET, 17, 1},
@@ -277,7 +277,8 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
     s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;
-    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 ? V(BmTimeToFull) / 60 : -1;
+    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 &&
+                          (!s->charge_known || s->percent > 95 || V(BmTimeToFull) >= 180) ? V(BmTimeToFull) / 60 : -1;
     if (s->external) {
         const int type = HAS(BmRealType) && V(BmRealType) > 0 ? V(BmRealType) :
                          HAS(BmUsbAdapter) ? V(BmUsbAdapter) : 0;

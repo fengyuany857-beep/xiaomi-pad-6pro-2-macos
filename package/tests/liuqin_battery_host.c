@@ -162,6 +162,43 @@ int main(void)
     tiny_charge.value = 1000;
     s = sample(&b, tiny_charge);
     assert(s.percent == 74 && s.raw_mah == 6364);
+    /* Filter bogus short ADSP TimeToFull (<180s) during mid-charge pump ramp, keep legitimate near-full estimate. */
+    Supply bogus_ttf = pd;
+    bogus_ttf.replace = BmTimeToFull;
+    bogus_ttf.value = 60;
+    s = sample(&b, bogus_ttf);
+    assert(s.percent == 74 && s.time_to_full_min == -1);
+    bogus_ttf.replace = BmCapacity;
+    bogus_ttf.value = 9600;
+    /* Set BmTimeToFull=60 via a quick non-slow refresh and confirm g1/g2 remaining are also polled on fast refresh. */
+    b.value[BmTimeToFull] = 60;
+    s = sample(&b, bogus_ttf);
+    assert(s.percent == 96 && s.time_to_full_min == 20);
+    b.value[BmTimeToFull] = 60;
+    sheng_battmgr_snapshot(&b, &s);
+    assert(s.percent == 96 && s.time_to_full_min == 1);
+    /* Non-slow refresh must include BmGauge1Remaining and BmGauge2Remaining so g1+g2 updates live. */
+    {
+        uint8_t frame[24];
+        int saw_g1 = 0, saw_g2 = 0;
+        const uint32_t prev = b.cycles_done;
+        sheng_battmgr_refresh(&b, 0);
+        while (b.cycles_done == prev) {
+            const int field = b.cursor;
+            assert(sheng_battmgr_next(&b, frame) == sizeof frame);
+            int32_t val = profile[field].value;
+            if (field == BmCharge) val = 1000;
+            if (field == BmGauge1Remaining) { val = 2000000; saw_g1 = 1; }
+            if (field == BmGauge2Remaining) { val = 2100000; saw_g2 = 1; }
+            put(frame + 12, (uint32_t)profile[field].id);
+            put(frame + 16, (uint32_t)val);
+            put(frame + 20, 0);
+            assert(sheng_battmgr_receive(&b, frame, sizeof frame) != BmIgnored);
+        }
+        assert(saw_g1 && saw_g2);
+        sheng_battmgr_snapshot(&b, &s);
+        assert(s.raw_mah == 4100);
+    }
     sheng_battmgr_init(&b);
     sheng_battmgr_snapshot(&b, &s);
     assert(!s.charge_known && !s.external_known && !s.input_known);

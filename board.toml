@@ -149,7 +149,7 @@
   "wifi=1",
   "bluetooth=1",
   "board-clock=3",
-  "vsync=60",
+  "vsync=120",
   "vsync-fixed=1",
   "ca-triple-buffer=1",
   "ca-free-wakeup=1",
@@ -259,6 +259,9 @@
 
 ["adt"."defaults"."u32"]
 "sleep-disabled" = 1
+# No Secure Enclave or effaceable storage. apfs.kext (27.3, effaceable_is_disabled) then wraps the container's keybag with its built-in
+# key; without this APFSVolumeSetUnlockRecord fails, and with it the account's SecureToken and every change of the password.
+"no-effaceable-storage" = 1
 # Qualcomm Gunyah runs at EL2; no Apple PMGR or SEP present.
 "vmm-present" = 1
 

@@ -69,6 +69,21 @@ def sha_of(path):
         return hashlib.file_digest(file, 'sha256').hexdigest()
 
 
+def kernel_member(archive, record, url, wanted, size):
+    """The IPSW has a packed kernel of 33 MB for every family of Macs, and only unpacking one tells whether it is the build's. The answer is
+    kept beside the kernel, so that a later pack of the same IPSW and kernel downloads none of them."""
+    known = json.loads(record.read_text()) if record.is_file() else {}
+    if (known.get('url'), known.get('sha256')) == (url, wanted) and known.get('member') in archive.namelist():
+        return known['member']
+    for name in archive.namelist():
+        if Path(name).name.startswith('kernelcache.release'):
+            plain = kernelcache_of(archive.read(name))
+            if len(plain) == size and sha(plain) == wanted:
+                record.write_text(json.dumps(dict(url=url, sha256=wanted, member=name), indent=2) + '\n')
+                return name
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('build', type=Path)
@@ -126,16 +141,9 @@ def main():
         raise SystemExit('the manifest differs from its record')
 
     kernel = args.kernelcache.read_bytes()
-    wanted, cache = sha(kernel), None
-    for name in names:
-        if not Path(name).name.startswith('kernelcache.release'):
-            continue
-        source = member(name)
-        packed = archive.read(name)
-        if len(kernel) != len(plain := kernelcache_of(packed)) or sha(plain) != wanted:
-            continue
-        cache = dict(source, sha256=wanted, plain=len(kernel))
-        break
+    wanted = sha(kernel)
+    name = kernel_member(archive, args.kernelcache.with_suffix('.member.json'), url, wanted, len(kernel))
+    cache = dict(member(name), sha256=wanted, plain=len(kernel)) if name else None
     if not cache:
         raise SystemExit("the build's kernel is not in the IPSW")
 

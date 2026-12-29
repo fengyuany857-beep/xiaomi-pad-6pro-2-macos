@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""解包核对内核、启动镜像、安装包和最终安装器的充电代码。"""
+"""解包核对启动产物中的充电代码和显示参数。"""
 import argparse
 import hashlib
 import importlib.util
@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -18,7 +19,8 @@ import payload
 import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
-VERSION = '0.1.9'
+DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout')
+VERSION = '0.1.10'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
@@ -39,6 +41,28 @@ def sha(path):
 def require(condition, message):
     if not condition:
         raise SystemExit(f'FAIL {message}')
+
+
+def display_options(arguments, source):
+    tokens = arguments.split() if isinstance(arguments, str) else arguments
+    options = {}
+    for token in tokens:
+        name, _, value = token.partition('=')
+        if name in DISPLAY_OPTIONS:
+            require(name not in options and value.isdecimal(), f'{source} 中的 {name} 重复或无效')
+            options[name] = value
+    require(all(name in options for name in DISPLAY_OPTIONS), f'{source} 缺少显示启动参数')
+    return options
+
+
+def verify_boot_display(fat, expected):
+    config = tomllib.loads(fat.read('EFI/UniXNU/unixnu.toml').decode('utf-8'))
+    entries = [entry for entry in config['entry'] if entry['type'] == 'xnu']
+    require(sum(entry['id'] == config['boot']['default'] for entry in entries) == 1,
+            '启动负载缺少唯一的默认 XNU 启动项')
+    for entry in entries:
+        name = f'unixnu.toml 启动项 {entry["id"]}'
+        require(display_options(entry.get('args', ''), name) == expected, f'{name} 的显示参数与 board.toml 不符')
 
 
 def ar_members(path):
@@ -68,8 +92,9 @@ def check_kernel(image, revisions):
     return digest(image)
 
 
-def check_volume(image, revisions):
+def check_volume(image, revisions, expected_display):
     fat = payload.Fat(image)
+    verify_boot_display(fat, expected_display)
     kernel = check_kernel(fat.read(KERNEL), revisions)
     addon = fat.read(KERNEL + '.gpuaddon')
     require(addon[:8] == b'NGPUADD2', '启动负载缺少 MiPadTools 所在的附加包')
@@ -106,6 +131,8 @@ def verify_installer(image, expected, version=VERSION):
         pack = read_installer_pack(image, Path(folder))
         info = json.loads((pack / 'pack.json').read_text())
         require(info['version'] == version, '安装器内版本与候选版本不符')
+        installed_display = display_options(info.get('kernel_args', ''), '安装器 pack.json')
+        require(installed_display == expected.get('display_options'), '安装器的显示参数与 macOS 阶段报告不符')
         require(info['payload_sha256'] == expected['payload_sha256'], '安装器内的负载哈希有变化')
         require(info['files'] and all(sha(pack / name) == value for name, value in info['files'].items()),
                 '安装器内的文件与其清单不符')
@@ -113,10 +140,12 @@ def verify_installer(image, expected, version=VERSION):
                 '安装器内的文件与已解包验证的 macOS 阶段不符')
         require(all(sha(pack / name) == value for name, value in expected['seed'].items()), '安装器内的种子哈希异动')
     return {'installer_sha256': sha(image), 'bytes': image.stat().st_size,
-            'payload_sha256': info['payload_sha256']}
+            'payload_sha256': info['payload_sha256'], 'display_options': installed_display}
 
 
 def verify_build(args):
+    board = tomllib.loads((args.source / 'board.toml').read_text())
+    expected_display = display_options(board['payload']['kernel_args'], 'board.toml')
     work = args.mipad / 'UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos'
     tree = work / 'tree'
     build = tree / 'build/native-legacy-display'
@@ -143,8 +172,10 @@ def verify_build(args):
     linked_sha = check_kernel(linked.read_bytes(), revisions)
     about = json.loads(volume.with_suffix('.json').read_text())
     require(about['kernel_sha256'] == linked_sha and about['payload_sha256'] == sha(volume), '负载清单与实际文件不符')
+    require(display_options(about.get('kernel_args', ''), 'payload.json') == expected_display,
+            '负载清单的显示参数与 board.toml 不符')
     fat = volume.read_bytes()
-    status = check_volume(fat, revisions)
+    status = check_volume(fat, revisions, expected_display)
     require(status['kernel'] == about['payload_kernel_sha256'], '负载内核与清单不符')
     build_tools = args.mipad / 'tools'
     os.environ['PATH'] = os.pathsep.join(str(build_tools / p) for p in ('env/bin', 'bin')) + os.pathsep + os.environ['PATH']
@@ -164,6 +195,8 @@ def verify_build(args):
     manifest = pack / 'pack.json'
     info = json.loads(manifest.read_text())
     require(info['version'] == VERSION, '安装包版本不符')
+    require(display_options(info.get('kernel_args', ''), 'pack.json') == expected_display,
+            '安装包的显示参数与 board.toml 不符')
     require(all(sha(pack / name) == value for name, value in info['files'].items()), '安装包成员与清单不符')
     require(all((pack / name).read_bytes() == data for name, data in
                 [('front.bin', front), ('tail.dtb', tail), ('page.bin', page)]), '安装包引导部分与启动镜像不符')
@@ -174,7 +207,7 @@ def verify_build(args):
     unseeded = payload.Fat(fat)
     unseeded.write(payload.SEED, b'')
     require(digest(unseeded.v) == info['payload_sha256'], '安装包负载与去除种子的启动负载不符')
-    require(check_volume(decoded, revisions) == status, '安装包的内核或 MiPadTools 内容有变化')
+    require(check_volume(decoded, revisions, expected_display) == status, '安装包的内核或 MiPadTools 内容有变化')
     seed = {p.relative_to(pack).as_posix(): sha(p) for p in sorted((pack / 'seed').rglob('*')) if p.is_file()}
     require(bool(seed), '安装包缺少种子')
     return dict(
@@ -182,7 +215,8 @@ def verify_build(args):
         source_hashes=source_hashes, revisions=revisions, archive_sha256=sha(archive),
         final_files={'kernel_sha256': linked_sha, 'payload_sha256': about['payload_sha256'], 'boot_sha256': sha(boot),
                      'payload_contents_sha256': status},
-        pack={'pack_json_sha256': sha(manifest), 'files': info['files'], 'payload_sha256': info['payload_sha256'], 'seed': seed},
+        pack={'pack_json_sha256': sha(manifest), 'files': info['files'], 'payload_sha256': info['payload_sha256'],
+              'seed': seed, 'display_options': expected_display},
     )
 
 
