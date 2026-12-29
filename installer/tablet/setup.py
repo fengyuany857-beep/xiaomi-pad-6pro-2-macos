@@ -37,8 +37,8 @@ from disk import GIB, Refused, need  # noqa: E402
 
 # The newest release, by GitHub's interface and by its website. From some networks in China the website answers only now and then, while the
 # interface and the server that holds the files always do; the interface answers 60 questions an hour from one address.
-RELEASE = 'https://api.github.com/repos/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest'
-LATEST = 'https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/'
+RELEASE = 'https://api.github.com/repos/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases/latest'
+LATEST = 'https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases/latest/download/'
 LEAST_MACOS = 24          # GiB for the user's data
 WIPE = 16 << 20
 INITRD = Path('/sys/firmware/initrd')
@@ -137,6 +137,21 @@ def wished():
     if 'INSTALLER_WISH' in os.environ:
         return os.environ['INSTALLER_WISH']
     return 'update' if 'liuqin.wish=update' in Path('/proc/cmdline').read_text().split() else ''
+
+
+def update_info(info):
+    if not isinstance(info, dict):
+        raise ValueError('invalid installer manifest')
+    version, size, digest = info['version'], info['size'], info['sha256']
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+(?:[.][0-9]+){2}', version):
+        raise ValueError('invalid installer version')
+    if type(size) is not int or not 0 < size <= 1 << 30:
+        raise ValueError('invalid installer size')
+    if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+        raise ValueError('invalid installer digest')
+    if not isinstance(info.get('changes', ''), str):
+        raise ValueError('invalid release notes')
+    return version, size, digest
 
 
 def number_of(version):
@@ -625,7 +640,7 @@ class Installer:
             self.ui.show('list', title='正在检查更新…', text='', items=[])
             try:
                 info = json.loads(self.web('installer.json', 1 << 16))
-                version, size, digest = info['version'], int(info['size']), info['sha256']
+                version, size, digest = update_info(info)
                 newer = number_of(version) > number_of(have)
                 break
             except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
@@ -648,10 +663,15 @@ class Installer:
         self.ui.choose(f'有新版本 {version}', info.get('changes', ''), [dict(id='go', kind='main', title='下载并更新', text=f'下载 {size / 1e6:.0f} MB，接着更新。你的文件、软件和设置都保留。')], back=True)
         work = Work(self.ui, '正在下载新版本', ['下载安装程序'], [1], 0, self.stop, '断网会自动重试。')
         work.next()
-        path = Path('/run/installer.img')
+        path = Path('/run/installer-' + digest + '.img')
+        self.places.pop('installer.img', None)
+        if path.exists() and path.stat().st_size >= size:
+            path.unlink()
         apple.persistent(lambda: self.download('installer.img', path, size, work))
         with open(path, 'rb') as file:
-            need(hashlib.file_digest(file, 'sha256').hexdigest() == digest, 'the download is damaged')
+            if path.stat().st_size != size or hashlib.file_digest(file, 'sha256').hexdigest() != digest:
+                path.unlink()
+                raise Refused('the download is damaged')
         self.run(path)
 
     def open(self, name, **headers):
@@ -686,6 +706,9 @@ class Installer:
         self.places[name] = reply.geturl()
         with reply, open(path, 'ab' if reply.status == 206 else 'wb') as out:
             while data := reply.read(1 << 18):
+                if out.tell() + len(data) > size:
+                    path.unlink()
+                    raise Refused('installer exceeds declared size')
                 out.write(data)
                 work.report(out.tell(), size, unit='bytes')
         if path.stat().st_size < size:

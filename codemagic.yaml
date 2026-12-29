@@ -58,6 +58,7 @@ workflows:
             curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code} %{time_total}s %{url_effective}\n" "$u" || true
           done
           echo "=== host tests ==="
+          python3 ci/charge-test/check-ota.py
           python3 scripts/check-usb-input-limit.py
           python3 scripts/check-charge-auth.py
           python3 scripts/check-battery-reserve.py
@@ -67,9 +68,19 @@ workflows:
     name: liuqin P4 120Hz 与快充候选版 - macOS 负载与 pack
     instance_type: mac_mini_m2
     max_build_duration: 120
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'p4/liuqin-0.1.12'
+          include: true
+          source: true
     environment:
+      groups:
+        - charge-test
       xcode: 26.6
       vars:
+        CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
         CHARGE_TEST_TITLE: "liuqin P4 120Hz 与快充候选版"
@@ -163,6 +174,7 @@ workflows:
           done
 
           echo "=== host tests ==="
+          python3 ci/charge-test/check-ota.py
           : > "$ART/test-results/host-tests.txt"
           for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status; do
             echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
@@ -318,6 +330,9 @@ workflows:
           shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
           cat "$ART/charge-pack.tar.zst.sha256"
           ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
+      - name: Queue verified installer assembly if enabled
+        script: |
+          python3 ci/charge-test/ota.py chain
     artifacts:
       - cm-artifacts/charge-pack.tar.zst
       - cm-artifacts/charge-pack.tar.zst.sha256
@@ -547,6 +562,9 @@ workflows:
             cat "$ART/verification/installer-contents.json"
           } > "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
           cat "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
+      - name: Prepare GitHub draft if enabled
+        script: |
+          python3 ci/charge-test/ota.py draft
     artifacts:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json

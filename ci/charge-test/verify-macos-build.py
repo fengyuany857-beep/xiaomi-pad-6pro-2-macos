@@ -122,7 +122,10 @@ def read_installer_pack(image, folder):
     spec.loader.exec_module(installer)
     ramdisk = start_image.boot_parts(image.read_bytes())[2]
     result = subprocess.run(['zstd', '-qdc'], input=ramdisk, capture_output=True, check=True)
-    installer.unpack_cpio(result.stdout, folder, lambda name: name.startswith('pack/'))
+    setup_path = 'opt/installer/installer/tablet/setup.py'
+    installer.unpack_cpio(result.stdout, folder, lambda name: name == setup_path or name.startswith('pack/'))
+    require((folder / setup_path).read_bytes() == (ROOT / 'installer/tablet/setup.py').read_bytes(),
+            '安装器内的在线更新程序与当前提交不一致')
     return folder / 'pack'
 
 

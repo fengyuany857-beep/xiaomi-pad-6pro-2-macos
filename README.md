@@ -89,7 +89,7 @@ P0 充电候选版正在验证固件属性、输入功率和净充电。查看[�
 - 一台装有 Google [Platform-Tools](https://developer.android.com/tools/releases/platform-tools)（`fastboot`）的电脑，Windows、macOS 或 Linux 都可以；一根 USB-C 数据线
 - 能上网的 Wi‑Fi：平板从 Apple 的服务器下载约 14 GB 系统文件
 - 充电器；先备份平板上的全部数据，安装会清空它
-- 安装包 [`installer.img`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)（约 104 MB），在本仓库的[最新 Release](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json)
+- 安装包 [`installer.img`](https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.img)（约 104 MB），在本仓库的[最新 Release](https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases/latest) 里；校验值在同一页的 [`installer.json`](https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases/latest/download/installer.json)
 
 ### 步骤
 
@@ -138,6 +138,8 @@ macOS 和安卓装在同一台平板里，各用各的空间，每次开机选�
 - 不想要 macOS 了，在选择页进“安装与更新”，点“恢复安卓”：空间全部还给安卓，两边的数据都会清空
 
 ## 关于更新
+
+0.1.12 起，MiPadTools 和启动安装器都从 [fengyuany857-beep 的正式发布页](https://github.com/fengyuany857-beep/xiaomi-pad-6pro-2-macos/releases) 检查更新。0.1.11 内置的是原作者的更新源，第一次切换请看[迁移说明](docs/0.1.12-HANDOFF.md#首次迁移)。草稿对平板不可见。
 
 更新在平板上直接做，不用电脑，需要连着 Wi‑Fi。文件、软件、设置、账户和密码都保留，安卓也不动。
 

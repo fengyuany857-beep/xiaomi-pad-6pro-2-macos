@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+import time
 import zipfile
 from pathlib import Path
 
@@ -73,7 +74,21 @@ def main():
             raise SystemExit('PACK_BUILD_ID or CODEMAGIC_APP_ID is required')
         build_id = pick_build(token, args.app_id, commit)
     print(f'macOS build id: {build_id}', flush=True)
-    build = get_json(f'{API}/builds/{build_id}', token).get('build', {})
+    expected = os.environ.get('OTA_PARENT_COMMIT')
+    if expected and expected != commit:
+        raise SystemExit('Branch moved since the parent build, refusing mixed sources')
+    deadline = time.monotonic() + (900 if expected else 0)
+    while True:
+        build = get_json(f'{API}/builds/{build_id}', token).get('build', {})
+        if build.get('status') in ('failed', 'canceled', 'cancelled', 'timeout'):
+            raise SystemExit('Parent build failed or was cancelled')
+        available = any(a.get('type') == 'bundle' or str(a.get('name', '')).endswith('_artifacts.zip')
+                        for a in build.get('artefacts') or [])
+        if build.get('status') == 'finished' and available:
+            break
+        if time.monotonic() >= deadline:
+            raise SystemExit('Parent build or archived artifacts unavailable')
+        time.sleep(15)
     print(f'build status={build.get("status")} commit={(build.get("commit") or {}).get("hash")}',
           flush=True)
     if build.get('status') != 'finished':
