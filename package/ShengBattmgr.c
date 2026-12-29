@@ -265,6 +265,15 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     if (s->temperature_valid) s->temperature = V(BmTemperature);
     s->raw_mah = HAS(BmCharge) ? V(BmCharge) / 1000 : 0;
     s->full_mah = HAS(BmFull) ? V(BmFull) / 1000 : 0;
+    if (s->charge_known && s->percent >= 5 && s->raw_mah <= 10) {
+        int gauge_mah = 0;
+        if (HAS(BmGauge1Remaining) && V(BmGauge1Remaining) > 0) gauge_mah += V(BmGauge1Remaining) / 1000;
+        if (HAS(BmGauge2Remaining) && V(BmGauge2Remaining) > 0) gauge_mah += V(BmGauge2Remaining) / 1000;
+        if (gauge_mah > 10 && (s->full_mah <= 0 || gauge_mah <= s->full_mah + 500))
+            s->raw_mah = gauge_mah;
+        else if (s->full_mah > 0)
+            s->raw_mah = (s->full_mah * s->percent + 50) / 100;
+    }
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
     s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;

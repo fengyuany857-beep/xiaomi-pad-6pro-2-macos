@@ -146,21 +146,21 @@ def main():
         subprocess.run(['tar', '-xf', '-', '-C', str(args.repo)], stdin=zstd.stdout, check=True)
         if zstd.wait() != 0:
             raise SystemExit('zstd extraction failed')
-    pack_json = args.repo / 'pack/0.1.8/pack.json'
+    pack_json = args.repo / 'pack/0.1.9/pack.json'
     if not pack_json.is_file():
-        raise SystemExit('pack/0.1.8/pack.json missing after extraction')
+        raise SystemExit('pack/0.1.9/pack.json missing after extraction')
     info = json.loads(pack_json.read_text())
     expected = verification.get('pack') or {}
     if expected.get('pack_json_sha256') != sha(pack_json):
         raise SystemExit('pack.json in the transferred pack differs from the macOS build verification')
     bad = [name for name, digest in (info.get('files') or {}).items()
-           if not (args.repo / 'pack/0.1.8' / name).is_file() or sha(args.repo / 'pack/0.1.8' / name) != digest]
+           if not (args.repo / 'pack/0.1.9' / name).is_file() or sha(args.repo / 'pack/0.1.9' / name) != digest]
     if bad:
         raise SystemExit(f'pack files failed hash verification: {bad}')
     edk2 = sorted((args.repo / 'UniXNU/out/feeds').glob('mu_basecore-*')) if (args.repo / 'UniXNU/out/feeds').is_dir() else []
     if not edk2:
         raise SystemExit('UniXNU/out/feeds/mu_basecore-* missing after extraction')
-    print(f'pack/0.1.8 staged and verified; edk2={edk2[0]}', flush=True)
+    print(f'pack/0.1.9 staged and verified; edk2={edk2[0]}', flush=True)
 
 
 if __name__ == '__main__':

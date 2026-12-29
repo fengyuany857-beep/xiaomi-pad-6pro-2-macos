@@ -18,12 +18,13 @@ import payload
 import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
-VERSION = '0.1.8'
+VERSION = '0.1.9'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
+    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
 }
-MEMBERS = {'ShengBattmgr': 'ShengBattmgr.o', 'ShengBattery': 'ShengBattery.late.o'}
+MEMBERS = {'ShengBattmgr': 'ShengBattmgr.o', 'ShengChargeAuth': 'ShengChargeAuth.o', 'ShengBattery': 'ShengBattery.late.o'}
 
 
 def digest(data):

@@ -120,6 +120,14 @@ class ShengBattery : public IOPMPowerSource {
     uint32_t ucsiDelayMs = 0;
     bool ucsiPending = false;
 
+    int bestChargerType(int fallback) const {
+        const int real = ((bm.valid >> BmRealType) & 1) ? bm.value[BmRealType] : 0;
+        const int adap = ((bm.valid >> BmUsbAdapter) & 1) ? bm.value[BmUsbAdapter] : 0;
+        if (real == 8 || adap == 8) return 8;
+        if (fallback == 6 || fallback == 7 || fallback == 8) return fallback;
+        return real > 0 ? real : adap > 0 ? adap : fallback;
+    }
+
     bool observeCable() {
         uint32_t generation = 0, status = 0;
         if (!qcom_ucsi_connection || !qcom_ucsi_connection(&generation, &status)) return false;
@@ -132,7 +140,7 @@ class ShengBattery : public IOPMPowerSource {
         }
         const int connected = ((status >> 19) & 1) && !usbDisconnected;
         const int pd_sink = ((status >> 16) & 7) == 3 && !((status >> 20) & 1);
-        sheng_charge_auth_observe(&auth, connected, pd_sink ? 6 : 5, now);
+        sheng_charge_auth_observe(&auth, connected, bestChargerType(pd_sink ? 6 : 5), now);
         return true;
     }
 
@@ -203,14 +211,25 @@ class ShengBattery : public IOPMPowerSource {
         if (symbol) setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
         OSSafeReleaseNULL(symbol);
     }
-    // 输入、电池净功率和估算功耗分别发布。缺失的样本不写进字典。
+    // 输入、电池净功率和估算功耗分别发布。双电荷泵快充时优先合成 BQ2597X 总线输入。缺失的样本不写进字典。
     void telemetry(const ShengBatterySnapshot &s) {
         const bool battery = !bm.supply_stale && s.voltage_known && s.current_known;
-        const lq_power p = lq_power_flow(s.external, s.input_mv, s.input_ma, s.voltage_mv, s.current_ma);
-        const bool load = s.external_known && battery && (!s.external || s.input_known) && p.in_mw >= p.battery_mw;
+        int input_known = s.input_known, input_mv = s.input_mv, input_ma = s.input_ma;
+        int pump_mv = 0, pump_ma = 0;
+        if (s.external && sheng_charge_auth_pump_input(&auth, &pump_mv, &pump_ma)) {
+            const int64_t usb_mw = input_known ? ((int64_t)input_mv * input_ma) / 1000 : 0;
+            const int64_t pump_mw = ((int64_t)pump_mv * pump_ma) / 1000;
+            if (!input_known || pump_mw > usb_mw) {
+                input_known = 1;
+                input_mv = pump_mv;
+                input_ma = pump_ma;
+            }
+        }
+        const lq_power p = lq_power_flow(s.external, input_mv, input_ma, s.voltage_mv, s.current_ma);
+        const bool load = s.external_known && battery && (!s.external || input_known) && p.in_mw >= p.battery_mw;
         const struct {const char *key; bool known; int64_t value;} rows[] = {
-            {"SystemVoltageIn", s.input_known != 0, s.input_mv}, {"SystemCurrentIn", s.input_known != 0, s.input_ma},
-            {"SystemPowerIn", s.input_known != 0, p.in_mw}, {"BatteryPower", battery, p.battery_mw},
+            {"SystemVoltageIn", input_known != 0, input_mv}, {"SystemCurrentIn", input_known != 0, input_ma},
+            {"SystemPowerIn", input_known != 0, p.in_mw}, {"BatteryPower", battery, p.battery_mw},
             {"SystemLoad", load, p.load_mw}};
         OSDictionary *values = OSDictionary::withCapacity(5);
         const OSSymbol *key = OSSymbol::withCString("PowerTelemetryData");
@@ -325,6 +344,7 @@ class ShengBattery : public IOPMPowerSource {
 #ifdef LIUQIN_POWER_REVISION
         setProperty("LiuqinPowerRevision", LIUQIN_POWER_REVISION);
         setProperty("LiuqinBattmgrRevision", sheng_battmgr_revision());
+        setProperty("LiuqinChargeAuthRevision", sheng_charge_auth_revision());
 #endif
         if (s.charge_known) setCurrentCapacity((unsigned)s.percent);
         setMaxCapacity(100);
@@ -438,6 +458,7 @@ class ShengBattery : public IOPMPowerSource {
                 sheng_adsp_send(self->channel, enable, sheng_battmgr_enable_request(enable));
                 if (qcom_ucsi_start && self->ucsiDelayMs) {self->ucsiPending = true; self->ucsiTimer->setTimeoutMS(self->ucsiDelayMs);}
                 else if (qcom_ucsi_start) self->ucsiSend(qcom_ucsi_start(self->ucsiOut));
+                sheng_charge_auth_start_boot(&self->auth, chargeNowMs());
                 sheng_battmgr_refresh(&self->bm, 1);
                 self->pump();
                 self->refresh->setTimeoutMS(kRefreshMs);
@@ -518,7 +539,7 @@ class ShengBattery : public IOPMPowerSource {
 public:
     bool startBattery() {
         sheng_battmgr_init(&bm);
-        // Disable sheng-specific dual-cell 120W charge auth by default on liuqin.
+        // liuqin enables dual-cell + Xiaomi MiPPS / standard PPS charge auth with charge-auth=1 in board.toml.
         uint32_t authentication = 0;
         PE_parse_boot_argn("charge-auth", &authentication, sizeof authentication);
         chargeAuthEnabled = authentication != 0;

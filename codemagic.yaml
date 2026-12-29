@@ -1,5 +1,5 @@
 # Codemagic CI for the private Xiaomi Pad 6 Pro (liuqin) macOS charging-test branch.
-# Title: liuqin P0 充电候选版
+# Title: liuqin P1 原生快充候选版
 # Baseline: upstream fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7
 #           (d51c107c16dc8278d7a3c838b8062084a268e4fb)
 # Patch:    liuqin-0.1.7-usb-input-limit.patch from local commit
@@ -59,11 +59,12 @@ workflows:
           done
           echo "=== host tests ==="
           python3 scripts/check-usb-input-limit.py
+          python3 scripts/check-charge-auth.py
           python3 scripts/check-battery-reserve.py
           python3 scripts/check-status.py
 
   charge-test-macos:
-    name: liuqin P0 充电候选版 - macOS 负载与 pack
+    name: liuqin P1 原生快充候选版 - macOS 负载与 pack
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -71,7 +72,7 @@ workflows:
       vars:
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
-        CHARGE_TEST_TITLE: "liuqin P0 充电候选版"
+        CHARGE_TEST_TITLE: "liuqin P1 原生快充候选版"
     scripts:
       - name: Preflight - provenance, Apple silicon, full Xcode, disk, network, host tests
         script: |
@@ -81,7 +82,7 @@ workflows:
           sha() { shasum -a 256 "$1" | awk '{print $1}'; }
           PROV="$ART/provenance/provenance.txt"
           {
-            echo "package: liuqin P0 充电候选版"
+            echo "package: liuqin P1 原生快充候选版"
             echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "build_id: ${CM_BUILD_ID:-unknown}"
             echo "commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
@@ -163,7 +164,7 @@ workflows:
 
           echo "=== host tests ==="
           : > "$ART/test-results/host-tests.txt"
-          for t in check-usb-input-limit check-battery-reserve check-status; do
+          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status; do
             echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
             python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
             echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
@@ -265,11 +266,11 @@ workflows:
             python3 scripts/check-liuqin.py
           ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
           echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
-          echo "=== STEP pack 0.1.8 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          echo "=== STEP pack 0.1.9 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
-          bash scripts/build-mac.sh pack 0.1.8 2>&1 | tee "$LOG/macos-pack-0.1.8.log"
+          bash scripts/build-mac.sh pack 0.1.9 2>&1 | tee "$LOG/macos-pack-0.1.9.log"
           dt=$(( $(date +%s) - t0 ))
-          echo "STEP pack 0.1.8 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+          echo "STEP pack 0.1.9 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
           echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
           trap - EXIT
 
@@ -293,7 +294,7 @@ workflows:
           [ -n "$ZSTD" ] || { echo "zstd not found" >&2; exit 1; }
           EDK2=$(ls -d "$MIPAD"/UniXNU/out/feeds/mu_basecore-* | head -1)
           echo "edk2 tree: $EDK2"
-          tar -C "$MIPAD" -cf - pack/0.1.8 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
+          tar -C "$MIPAD" -cf - pack/0.1.9 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
           shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
           cat "$ART/charge-pack.tar.zst.sha256"
           ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
@@ -307,7 +308,7 @@ workflows:
       - cm-artifacts/logs/*
 
   charge-test-linux:
-    name: liuqin P0 充电候选版 - Linux 组装 installer.img
+    name: liuqin P1 原生快充候选版 - Linux 组装 installer.img
     instance_type: linux_x2
     max_build_duration: 60
     environment:
@@ -315,7 +316,7 @@ workflows:
         - charge-test
       vars:
         CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
-        CHARGE_TEST_TITLE: "liuqin P0 充电候选版"
+        CHARGE_TEST_TITLE: "liuqin P1 原生快充候选版"
     scripts:
       - name: Install Linux packaging dependencies
         script: |
@@ -346,10 +347,10 @@ workflows:
           ART="$CM_BUILD_DIR/cm-artifacts"
           cd "$CM_BUILD_DIR"
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.8 and edk2=$EDK2"
+          echo "using pack/0.1.9 and edk2=$EDK2"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.8 --edk2 "$EDK2" \
-            --changes "liuqin P0 充电候选版：固件限流、充电遥测及负载核验。私有测试版本，实机功率待测。" \
+            --pack pack/0.1.9 --edk2 "$EDK2" \
+            --changes "liuqin P1 原生快充候选版：恢复 usb=1 与 UCSI、开机双电芯认证、liuqin-t-oss MiPPS/PPS 协议与双电荷泵遥测。私有测试版本，实机功率待测。" \
             installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -361,13 +362,13 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.8', meta['version']
-          assert 'liuqin P0 充电候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.1.9', meta['version']
+          assert 'liuqin P1 原生快充候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin P0 充电候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin P1 原生快充候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
@@ -381,7 +382,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin P0 充电候选版"
+            echo "# liuqin P1 原生快充候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb)"
             echo "- patch: liuqin-0.1.7-usb-input-limit.patch (source commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c)"
@@ -394,13 +395,13 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin P0 充电候选版.md"
-          cat "$ART/DELIVERY-liuqin P0 充电候选版.md"
+          } > "$ART/DELIVERY-liuqin P1 原生快充候选版.md"
+          cat "$ART/DELIVERY-liuqin P1 原生快充候选版.md"
     artifacts:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin P0 充电候选版.md
+      - cm-artifacts/DELIVERY-liuqin P1 原生快充候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
@@ -410,7 +411,7 @@ workflows:
       - cm-artifacts/macos-stage/verification/*
 
   charge-test-package:
-    name: liuqin P0 充电候选版 - macOS 交叉组装 installer.img
+    name: liuqin P1 原生快充候选版 - macOS 交叉组装 installer.img
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -419,7 +420,7 @@ workflows:
       xcode: 26.6
       vars:
         CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
-        CHARGE_TEST_TITLE: "liuqin P0 充电候选版"
+        CHARGE_TEST_TITLE: "liuqin P1 原生快充候选版"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -475,11 +476,11 @@ workflows:
           "$LLD" --version
           chmod +x scripts/build-start-stage.sh
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.8 and edk2=$EDK2"
+          echo "using pack/0.1.9 and edk2=$EDK2"
           export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.8 --edk2 "$EDK2" \
-            --changes "liuqin P0 充电候选版：固件限流、充电遥测及负载核验。私有测试版本，实机功率待测。" \
+            --pack pack/0.1.9 --edk2 "$EDK2" \
+            --changes "liuqin P1 原生快充候选版：恢复 usb=1 与 UCSI、开机双电芯认证、liuqin-t-oss MiPPS/PPS 协议与双电荷泵遥测。私有测试版本，实机功率待测。" \
             installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -491,13 +492,13 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.8', meta['version']
-          assert 'liuqin P0 充电候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.1.9', meta['version']
+          assert 'liuqin P1 原生快充候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin P0 充电候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin P1 原生快充候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
@@ -511,7 +512,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin P0 充电候选版"
+            echo "# liuqin P1 原生快充候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb)"
             echo "- patch: liuqin-0.1.7-usb-input-limit.patch (source commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c)"
@@ -524,13 +525,13 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin P0 充电候选版.md"
-          cat "$ART/DELIVERY-liuqin P0 充电候选版.md"
+          } > "$ART/DELIVERY-liuqin P1 原生快充候选版.md"
+          cat "$ART/DELIVERY-liuqin P1 原生快充候选版.md"
     artifacts:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin P0 充电候选版.md
+      - cm-artifacts/DELIVERY-liuqin P1 原生快充候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*

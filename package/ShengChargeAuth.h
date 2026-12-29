@@ -2,16 +2,21 @@
 #ifndef SHENG_CHARGE_AUTH_H
 #define SHENG_CHARGE_AUTH_H
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/* Xiaomi's PMIC GLINK authentication protocol, as used by sm8550-mainline
- * 87ac0f2347eb and xiaomi-mipps-auth 9176efbdf276. The firmware owns PD/PPS
- * contracts, charge pumps, current limits and thermal regulation. */
+/* Xiaomi's PMIC GLINK authentication protocol for liuqin (SM8475, Xiaomi Pad 6 Pro),
+ * aligned with MiCode liuqin-t-oss qti_battery_charger.c and hardware-validated
+ * liuqin-mipps-auth (boot dual-gauge HMAC, Xiaomi UVDM 7->6 completion, standard PPS
+ * fallback). The ADSP firmware owns PD/PPS contracts, charge pumps, current limits
+ * and thermal regulation. */
 #define SHENG_CHARGE_REQUEST_BYTES 52u
 enum {
     ChargeIdle, ChargeGaugeCheck, ChargeGaugeChallenge, ChargeGaugeDigest, ChargeGaugeMark,
     ChargeAdapterCheck, ChargeHostRole, ChargeVdmWrite, ChargeVdmState, ChargeVdmDigest,
     ChargeAdapterId, ChargeVerified, ChargeReverse, ChargeCompensation, ChargePdMark,
-    ChargeDiagnostics, ChargeDone, ChargeFailed
+    ChargeDiagnostics, ChargeDone, ChargeFailed, ChargeClearPd
 };
 enum {
     ChargeAdapterSvid, ChargePdo2, ChargeAdapterIdValue, ChargeApdoMax, ChargePowerMax,
@@ -32,19 +37,29 @@ typedef struct {
     int32_t diagnostic[ChargeDiagnosticCount];
     int32_t result, last_result, host_ready;
     uint8_t online, enabled, slave, tries, seed_index, vdm_command, diagnostic_cursor, diagnostic_due, cancelled;
+    uint8_t pd, usb_type, adapter_retries, pd_verdict, want_clear_pd, boot_gauges_started;
     uint8_t challenge[32], expected[32];
 } ShengChargeAuth;
 
+const char *sheng_charge_auth_revision(void);
 void sheng_charge_auth_init(ShengChargeAuth *, const ShengChargeCrypto *);
+/* Start unconditional dual fuel-gauge authentication once the ADSP GLINK channel is up. */
+void sheng_charge_auth_start_boot(ShengChargeAuth *, uint64_t now_ms);
 /* Retire an attachment. An outstanding exchange keeps its queue slot until its
  * reply or timeout, so the reply cannot advance a replacement attachment. */
 void sheng_charge_auth_reconnect(ShengChargeAuth *, uint64_t now_ms);
-/* Called after a battery refresh. Authentication runs once per PD attachment. */
+/* Called after a battery refresh or UCSI event. */
 void sheng_charge_auth_observe(ShengChargeAuth *, int online, int usb_type, uint64_t now_ms);
 /* All requests share the battery manager's serialized GLINK queue. */
 uint32_t sheng_charge_auth_next(ShengChargeAuth *, uint64_t now_ms, uint8_t out[SHENG_CHARGE_REQUEST_BYTES]);
 int sheng_charge_auth_receive(ShengChargeAuth *, const uint8_t *, uint32_t, uint64_t now_ms);
 void sheng_charge_auth_timeout(ShengChargeAuth *, uint64_t now_ms);
 uint32_t sheng_charge_auth_wait_ms(const ShengChargeAuth *, uint64_t now_ms);
+/* Returns 1 and writes bus voltage (mV) and summed bus current (mA) when dual
+ * BQ2597X charge-pump telemetry is active and valid. */
+int sheng_charge_auth_pump_input(const ShengChargeAuth *, int *mv, int *ma);
 
+#ifdef __cplusplus
+}
+#endif
 #endif

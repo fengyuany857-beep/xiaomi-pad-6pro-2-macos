@@ -156,6 +156,12 @@ int main(void)
     s = sample(&b, protection);
     assert(s.external && s.input_suspended && !s.charging);
     assert(sample(&b, pd).charging);
+    /* Real liuqin firmware reports BmCharge ~1 mAh while SOC=25%; fall back to full*pct/100 or g1+g2. */
+    Supply tiny_charge = pd;
+    tiny_charge.replace = BmCharge;
+    tiny_charge.value = 1000;
+    s = sample(&b, tiny_charge);
+    assert(s.percent == 74 && s.raw_mah == 6364);
     sheng_battmgr_init(&b);
     sheng_battmgr_snapshot(&b, &s);
     assert(!s.charge_known && !s.external_known && !s.input_known);

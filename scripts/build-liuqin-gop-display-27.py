@@ -750,7 +750,8 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
     print('Bluetooth (liuqin QCA6490): BluetoothProbe + QcaBluetooth (QCA_WCN6855)')
 battery_sources = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
+    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
 }
 battery_revisions = {
     stem: f"liuqin-{stem}-" + hashlib.sha256(
@@ -766,7 +767,11 @@ for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalL
     board_objects.append(board_dir / (stem + '.late.o'))
 for stem in ('GeniI2c', 'Wn8030', 'QcomMdt', 'FatVolume', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh',
              'ShengBattmgr', 'ShengChargeAuth', 'ShengGpr', 'ShengAudioReach', 'LiuqinCs35l41', 'LiuqinScmLock'):
-    extra = (f'-DLIUQIN_BATTMGR_REVISION="{battery_revisions[stem]}"',) if stem == 'ShengBattmgr' else ()
+    extra = ()
+    if stem == 'ShengBattmgr':
+        extra = (f'-DLIUQIN_BATTMGR_REVISION="{battery_revisions[stem]}"',)
+    elif stem == 'ShengChargeAuth':
+        extra = (f'-DLIUQIN_CHARGE_AUTH_REVISION="{battery_revisions[stem]}"',)
     compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'), extra=extra)
     board_objects.append(board_dir / (stem + '.o'))
 # The start screen, drawn by the same code in the firmware.
