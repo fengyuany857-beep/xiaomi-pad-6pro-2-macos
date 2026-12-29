@@ -268,7 +268,19 @@ workflows:
           echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
           echo "=== STEP pack 0.1.9 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
-          bash scripts/build-mac.sh pack 0.1.9 2>&1 | tee "$LOG/macos-pack-0.1.9.log"
+          for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+            [ -d "$bt" ] && make -C "$bt" -j1 2>&1 | tee "$LOG/macos-basetools-j1.log" || true
+          done
+          if ! bash scripts/build-mac.sh pack 0.1.9 2>&1 | tee "$LOG/macos-pack-0.1.9.log"; then
+            echo "pack 0.1.9 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.9.log"
+            for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+              if [ -d "$bt" ]; then
+                make -C "$bt/VfrCompile" clean || true
+                make -C "$bt" -j1 2>&1 | tee -a "$LOG/macos-basetools-j1.log"
+              fi
+            done
+            bash scripts/build-mac.sh pack 0.1.9 2>&1 | tee -a "$LOG/macos-pack-0.1.9.log"
+          fi
           dt=$(( $(date +%s) - t0 ))
           echo "STEP pack 0.1.9 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
           echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
