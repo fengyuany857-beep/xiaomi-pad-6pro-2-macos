@@ -65,9 +65,9 @@ python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_
 
 这个改动需要重新编译 macOS 启动负载。Linux 可以编译并测试电池管理模块。完整镜像依赖本页开头所述的 macOS/Xcode 构建环境。现有已安装系统的 Data 模板和设备编号随安装状态保存，实机验证应先核对它们与测试镜像的兼容性，再决定启动方式。
 
-## 0.1.9 的 120 Hz 测试
+## 0.1.11 的 120 Hz 测试
 
-本配置的运行参数只把 `vsync=60` 调为 `vsync=120`。构建验证脚本会对照 `board.toml` 核验启动负载 `unixnu.toml` 各 XNU 项和打包清单中的 `vsync`、`vsync-fixed`、`dpu-scanout`，并在安装器打包后复核。验证报告记录实际值，测试包与原 0.1.9 基线分别归档。
+沿用 0.1.10 的 board.toml 和 120 Hz 参数。使用 pack 0.1.11，重新构建内核。详见[开发交接](0.1.11-HANDOFF.md)。
 
 实机启动前需经机主批准，并核对镜像与设备的安装状态、Data 模板和设备编号相容。启动后记录 macOS 的显示回调、DPU 硬件帧周期和实际呈现的不同画面。用相同的滚动和拖拽测试比较 60 Hz 基线与候选的掉帧、温度和触控到上屏延迟。`LiuqinStatus` 的 `refresh-hz` 来自启动参数。144 Hz 需要另行验证面板时序。
 
@@ -104,7 +104,7 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | 页大小 | CPU 16 KiB，显卡 4 KiB；`liuqin_macos_4k_defconfig` 是 4 KiB 的备用配置，没有在平板上试过 | |
 | 存储、USB、触摸驱动的芯片参数 | SM8475 / 1800×2880 | 官方驱动写的是平板 6S Pro（SM8550）的值。存储、USB 取自 [jcs66/UniXNU-liuqin-ipados27](https://github.com/jcs66/UniXNU-liuqin-ipados27)（同型号真机）；`scripts/check-liuqin.py` 会拦截改回去的情况 |
 | 显卡驱动 | `gpu_backend = "m2v"` 是退路；镜像里另带 TurnipMetal，启动参数 `gpu-turnip=1` 时用它。`scripts/build-mac.sh` 编译过显卡驱动就会加上这个参数，第 21 次启动起一直在用 | 移植自 [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) |
-| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`），固定 60 Hz | |
+| 画面 | 每帧由显卡转 90 度后显示（`dpu-scanout=0`、`fb-gpu=1`），请求 120 Hz | |
 | 设备编号 | `unique_chip_id = "required"`。安装程序按每台平板自己的序列号算出一个；从 Mac 启动时 `build-mac.sh boot` 第一次随机生成，存在 `seed-backup/chip-id`，以后一直用它 | 不要提交，也不要用公开的默认值 `00000001`：用它的机器硬件 UUID 都一样 |
 | 启动镜像 | 头部 v4，不超过 192 MiB（启动分区的大小） | |
 | 内核参数 | 总长不能超过 1000 字节；新行为尽量写成代码里的默认值（`package/BootWatchdogPolicy.c`） | |

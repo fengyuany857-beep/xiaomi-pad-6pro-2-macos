@@ -1247,6 +1247,7 @@ extern volatile uint32_t native_adreno_freed_outside __attribute__((weak_import)
 extern volatile uint64_t native_adreno_obs3_stats[2][26] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_maint_scoped __attribute__((weak_import));
 extern volatile uint32_t native_adreno_impw_seed_skip __attribute__((weak_import));
+extern uint32_t native_liuqin_handoff[6] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs[15] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
@@ -1393,6 +1394,13 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
              (unsigned long long)o[21], (unsigned long long)o[22], (unsigned long long)o[23], scoped,
              (unsigned long long)o[24], (unsigned long long)o[25], smode);
     }
+  }
+  if (&native_liuqin_handoff) {
+    static const char f_handoff[] BL_DC_STR =
+      "[gpu handoff] le4_17=%u to8_33=%u to16_67=%u over16_67=%u failed=%u unpaired=%u\n";
+    uint32_t bins[6];
+    for (unsigned i = 0; i < 6; ++i) bins[i] = __atomic_load_n(&native_liuqin_handoff[i], __ATOMIC_RELAXED);
+    DD_PUT(f_handoff, bins[0], bins[1], bins[2], bins[3], bins[4], bins[5]);
   }
   if (&native_gpu_dcvs && native_gpu_dcvs[0]) {
     static const char f_dcvs[] BL_DC_STR =

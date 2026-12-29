@@ -20,7 +20,7 @@ import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
 DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout')
-VERSION = '0.1.10'
+VERSION = '0.1.11'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
