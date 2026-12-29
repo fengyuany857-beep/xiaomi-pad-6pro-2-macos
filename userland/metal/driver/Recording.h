@@ -47,6 +47,12 @@ public:
     AdrenoDevice *__unsafe_unretained const device;
     Hazards hazards;
     Upkeep upkeep;
+    uint64_t renderPixels = 0;
+    uint32_t passCount = 0;
+    uint32_t fullPasses = 0;
+    uint32_t copiedTargets = 0;
+    uint32_t skippedLoads = 0, partialCopies = 0;
+    uint64_t savedBytes = 0;
     uint32_t conversions = 0;                          // each of which left another compute pipeline and other push constants behind
 
 private:

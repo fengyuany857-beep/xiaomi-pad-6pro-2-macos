@@ -65,9 +65,9 @@ python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_
 
 这个改动需要重新编译 macOS 启动负载。Linux 可以编译并测试电池管理模块。完整镜像依赖本页开头所述的 macOS/Xcode 构建环境。现有已安装系统的 Data 模板和设备编号随安装状态保存，实机验证应先核对它们与测试镜像的兼容性，再决定启动方式。
 
-## 0.1.11 的 120 Hz 测试
+## 0.1.12 的 120 Hz 测试
 
-沿用 0.1.10 的 board.toml 和 120 Hz 参数。使用 pack 0.1.11，重新构建内核。详见[开发交接](0.1.11-HANDOFF.md)。
+沿用 0.1.11 的 board.toml 和 120 Hz 参数。重新构建 TurnipMetal 和 pack 0.1.12。详见[编译与验证](0.1.12-HANDOFF.md)。
 
 实机启动前需经机主批准，并核对镜像与设备的安装状态、Data 模板和设备编号相容。启动后记录 macOS 的显示回调、DPU 硬件帧周期和实际呈现的不同画面。用相同的滚动和拖拽测试比较 60 Hz 基线与候选的掉帧、温度和触控到上屏延迟。`LiuqinStatus` 的 `refresh-hz` 来自启动参数。144 Hz 需要另行验证面板时序。
 

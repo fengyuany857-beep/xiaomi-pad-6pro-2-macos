@@ -19,8 +19,8 @@ import payload
 import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
-DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout')
-VERSION = '0.1.11'
+DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout', 'offline-legacy-unit-scale', 'charge-auth', 'fb-gpu')
+VERSION = '0.1.12'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),

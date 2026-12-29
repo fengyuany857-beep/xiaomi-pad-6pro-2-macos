@@ -18,11 +18,11 @@ struct FrameRecord {
 };
 
 struct FrameStats {
-    uint64_t prepare = 0, queue = 0, turn = 0, finish = 0;
+    uint64_t prepare = 0, queue = 0, turn = 0, finish = 0, submitCall = 0, afterSubmit = 0;
     unsigned count = 0, invalid = 0, late = 0, queueLate = 0, turnLate = 0, half = 0;
 
     void sample(Device *d, const Allocation &record, uint64_t before, uint64_t submitted,
-                uint64_t done, bool isHalf) {
+                uint64_t returned, uint64_t done, bool isHalf) {
         FrameRecord ticks;
         std::memcpy(&ticks, record.contents, sizeof ticks);
         const uint64_t start = hostTime(d, ticks.start);
@@ -35,6 +35,9 @@ struct FrameStats {
             auto ns = [&](uint64_t t) { return t * tb.numer / tb.denom; };
             prepare += ns(submitted - before);
             queue += ns(start - submitted);
+            submitCall += ns(returned - submitted);
+            // The GPU may start before submit returns.
+            if (start > returned) afterSubmit += ns(start - returned);
             turn += ns(end - start);
             finish += ns(done - end);
             late += ns(done - before) > 8333333;
@@ -45,9 +48,9 @@ struct FrameStats {
         }
         if (count + invalid == 120) {
             const unsigned divisor = count ? 1000 * count : 1;
-            os_log(OS_LOG_DEFAULT, "liuqin-frame n=%u invalid=%u half=%u prepare_us=%llu submit_to_start_us=%llu turn_copy_us=%llu finish_us=%llu late=%u queue_late=%u turn_late=%u",
+            os_log(OS_LOG_DEFAULT, "liuqin-frame n=%u invalid=%u half=%u prepare_us=%llu submit_to_start_us=%llu turn_copy_us=%llu finish_us=%llu late=%u queue_late=%u turn_late=%u submit_call_us=%llu after_submit_us=%llu",
                    count, invalid, half, prepare / divisor, queue / divisor, turn / divisor,
-                   finish / divisor, late, queueLate, turnLate);
+                   finish / divisor, late, queueLate, turnLate, submitCall / divisor, afterSubmit / divisor);
             *this = {};
         }
     }
@@ -85,7 +88,7 @@ bool fits(const Screen &screen, const GpuFrame &frame) {
 
 bool show(const Screen &screen, const GpuFrame &frame, FrameStats &stats) {
     const uint64_t before = mach_absolute_time();
-    uint64_t submitted = 0;
+    uint64_t submitted = 0, returned = 0;
     Device *d = screen.device;
     Allocation pixels;
     if (!fits(screen, frame) || importFrame(d, frame.sequence, &pixels) != KERN_SUCCESS)
@@ -114,6 +117,7 @@ bool show(const Screen &screen, const GpuFrame &frame, FrameStats &stats) {
         if (vkEndCommandBuffer(commands) == VK_SUCCESS) {
             submitted = mach_absolute_time();
             value = submit(d, screen.queue, {&commands, 1}, {&use, 1}, {}, {});
+            returned = mach_absolute_time();
         }
     }
     const bool shown = value && wait(d, screen.queue, value, UINT64_MAX) && newestFault(screen.queue) < value;
@@ -121,7 +125,7 @@ bool show(const Screen &screen, const GpuFrame &frame, FrameStats &stats) {
         recycle(d, commands);
     free(d, pixels);
     if (shown)
-        stats.sample(d, screen.record, before, submitted, mach_absolute_time(), frame.format != GpuFrameBgra);
+        stats.sample(d, screen.record, before, submitted, returned, mach_absolute_time(), frame.format != GpuFrameBgra);
     return shown;
 }
 

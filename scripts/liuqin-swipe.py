@@ -1,5 +1,5 @@
 """Run python3 liuqin-swipe.py [seconds] > swipe.csv while scrolling.
-Read-only UniXNU liuqin 0.1.10/0.1.11. No window, touch coordinates or process names.
+Read-only UniXNU liuqin 0.1.10–0.1.12. No window, touch coordinates or process names.
 Rates are driver counters, not optical measurements. busy is a trailing statistic.
 """
 import csv

@@ -225,9 +225,32 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         part->copies.refresh(recording);
     }
     leaveOutUnused(usedColors);
+    const bool partial = onlyLoads();
+    const VkRect2D area = partial && drawn.extent.width && drawn.extent.height
+        ? inWholeBlocks(drawn, recording.device->_gpu) : VkRect2D{{0, 0}, {_width, _height}};
+    // A load/store pass needs the previous contents only inside the render area.
+    // A full clear replaces them all. Keep all other attachment sets on the general path.
+    AdrenoTexture *regionTarget = nil;
+    const Attachment &color = _color[0];
+    if (_colors == 1 && color.texture && color.texture->_copied && !color.resolveTexture &&
+        !_depth.texture && !_stencil.texture && _layers == 1 && !color.level && !color.slice &&
+        color.store == MTLStoreActionStore && parts.size() == 1 && parts.front()->copies.empty() &&
+        [color.texture canCopyColorRegionOfWidth:_width height:_height]) {
+        if (color.load == MTLLoadActionClear) {
+            regionTarget = color.texture;
+            ++recording.skippedLoads;
+            recording.savedBytes += uint64_t(_width) * _height * 4;
+        } else if (color.load == MTLLoadActionLoad &&
+                   (area.extent.width < _width || area.extent.height < _height)) {
+            regionTarget = color.texture;
+            [regionTarget refreshIn:recording area:area];
+            ++recording.partialCopies;
+            recording.savedBytes += (uint64_t(_width) * _height - uint64_t(area.extent.width) * area.extent.height) * 8;
+        }
+    }
     Copies targets;
     forEachAttachment([&](const Attachment &one) {
-        if (one.texture && one.texture->_copied) targets.add(one.texture, stores(one.store));
+        if (one.texture && one.texture != regionTarget && one.texture->_copied) targets.add(one.texture, stores(one.store));
         if (one.resolveTexture && one.resolveTexture->_copied) targets.add(one.resolveTexture, resolves(one.store));
     });
     targets.refresh(recording);
@@ -239,7 +262,6 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         hazards.access(part->accesses);
         for (const PassPart::Query &query : part->queries) vkCmdResetQueryPool(commands, query.pool, query.index, 1);
     }
-    const bool partial = onlyLoads();
     if (matters || !partial) {
         bool found = true;
         forEachAttachment([&](const Attachment &one) { found &= !one.texture || [one.texture findMemory]; });
@@ -262,18 +284,25 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
             .flags = VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT,
             // What is not drawn to need not be loaded and stored again, if the pass does nothing else to it.
-            .renderArea = partial && drawn.extent.width && drawn.extent.height ? inWholeBlocks(drawn, recording.device->_gpu)
-                                                                               : VkRect2D{{0, 0}, {_width, _height}},
+            .renderArea = area,
             .layerCount = _layers,
             .colorAttachmentCount = _colors,
             .pColorAttachments = colors,
             .pDepthAttachment = _depth.texture ? &depth : nullptr,
             .pStencilAttachment = _stencil.texture ? &stencil : nullptr,
         };
+        const auto extent = rendering.renderArea.extent;
+        recording.renderPixels += uint64_t(extent.width) * extent.height;
+        ++recording.passCount;
+        if (extent.width == _width && extent.height == _height) ++recording.fullPasses;
+        forEachAttachment([&](const Attachment &attachment) {
+            if (attachment.texture && attachment.texture->_copied) ++recording.copiedTargets;
+        });
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
+        if (regionTarget) [regionTarget writeBackIn:recording area:area];
         targets.writeBack(recording);
         for (PassPart *part : parts) part->copies.writeBack(recording);
     }

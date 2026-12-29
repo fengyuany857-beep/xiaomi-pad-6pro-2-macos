@@ -441,7 +441,14 @@ REFUSED_OBJECT(newFragmentShaderDebugInfo)
 - (NSUInteger)staticThreadgroupMemoryLength { return _threadgroupBytes; }
 - (MTLComputePipelineReflection *)reflection { return _reflection; }
 - (MTLSize)requiredThreadsPerThreadgroup { return _requiredThreads; }
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270300      // the type came with the SDK of Xcode 27.3
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+- (MTLForwardProgressUsage)forwardProgressUsage { return MTLForwardProgressUsageAutomatic; }
+#pragma clang diagnostic pop
+#else
 - (NSInteger)forwardProgressUsage { return 0; }
+#endif
 
 - (AdrenoComputePipeline *)pipelineForCodedTextures:(uint64_t)codedTextures in:(Recording &)recording {
     if (codedTextures == _kernel.arguments.codedTextures) return self;

@@ -3,6 +3,9 @@
 #import "Events.h"
 
 #include <algorithm>
+#include <cstring>
+#include <cstdlib>
+#include <os/log.h>
 #include <mach/mach_time.h>
 
 NSError *commandBufferError(MTLCommandBufferError code, NSString *text) {
@@ -90,6 +93,37 @@ void Recording::close() {
     hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceIncrementUseCount(memory->_surface); });
 }
 
+// Per completion thread. No extra GPU commands or waits.
+static void measureComposition(const Recording &recording, uint64_t elapsed) {
+    static const bool compositor = std::strcmp(getprogname(), "WindowServer") == 0;
+    if (!compositor) return;
+    struct Sample {
+        uint64_t us = 0, pixels = 0, savedBytes = 0;
+        unsigned skipped = 0, partial = 0;
+        unsigned count = 0, late = 0, passes = 0, full = 0, copies = 0, conversions = 0;
+    };
+    static thread_local Sample sample;
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    const uint64_t ns = elapsed * tb.numer / tb.denom;
+    sample.us += ns / 1000;
+    sample.late += ns > 8333333;
+    sample.pixels += recording.renderPixels;
+    sample.passes += recording.passCount;
+    sample.full += recording.fullPasses;
+    sample.copies += recording.copiedTargets;
+    sample.skipped += recording.skippedLoads;
+    sample.partial += recording.partialCopies;
+    sample.savedBytes += recording.savedBytes;
+    sample.conversions += recording.conversions;
+    if (++sample.count == 120) {
+        os_log(OS_LOG_DEFAULT, "liuqin-compose n=120 avg_us=%llu late=%u passes=%u full=%u area_kpx=%llu copied_targets=%u conversions=%u skipped=%u partial=%u saved_kib=%llu",
+               sample.us / 120, sample.late, sample.passes, sample.full, sample.pixels / 1000,
+               sample.copies, sample.conversions, sample.skipped, sample.partial, sample.savedBytes / 1024);
+        sample = {};
+    }
+}
+
 Recording::Times Recording::finish(bool ran) {
     const uint64_t now = mach_absolute_time();
     Times times = {now, now};
@@ -97,6 +131,8 @@ Recording::Times Recording::finish(bool ran) {
         Times ticks;
         memcpy(&ticks, _times.contents, sizeof ticks);
         times = {adreno::hostTime(device->_gpu, ticks.start), adreno::hostTime(device->_gpu, ticks.end)};
+        if (ticks.start && ticks.end > ticks.start && times.end <= now)
+            measureComposition(*this, times.end - times.start);
     }
     // A client may keep the command buffer long after; what it used is free from here on.
     hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceDecrementUseCount(memory->_surface); });
