@@ -315,7 +315,7 @@ workflows:
       groups:
         - charge-test
       vars:
-        CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
+        CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
         CHARGE_TEST_TITLE: "liuqin P1 原生快充候选版"
     scripts:
       - name: Install Linux packaging dependencies
@@ -419,7 +419,7 @@ workflows:
         - charge-test
       xcode: 26.6
       vars:
-        CODEMAGIC_APP_ID: 6b326abf2ec2fb6a1d469886
+        CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
         CHARGE_TEST_TITLE: "liuqin P1 原生快充候选版"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
