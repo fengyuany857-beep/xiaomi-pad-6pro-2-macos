@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <os/log.h>
 #include <mach/mach_time.h>
+extern "C" bool tu_liuqin_conditional(void);
 
 namespace {
 
@@ -77,8 +78,10 @@ uint32_t Recording::beginPassSample(VkCommandBuffer commands, const PassSample &
     return slot;
 }
 
-void Recording::endPassSample(VkCommandBuffer commands, uint32_t slot) {
+void Recording::endPassSample(VkCommandBuffer commands, uint32_t slot, char mode) {
     if (slot >= _timedPasses || !_passTimes.contents) return;
+    _passSamples[slot].mode = mode;
+    _passSamples[slot].conditional = tu_liuqin_conditional();
     adreno::writeTimestamp(commands, _passTimes.address + uint64_t(slot) * sizeof(Times) + offsetof(Times, end), true);
 }
 
@@ -279,8 +282,14 @@ static void logPassSample(const Recording &recording, uint64_t taskNs, const Rec
         used += size_t(n);
         if (sizeof links - used < 2) break;
     }
-    os_log(OS_LOG_DEFAULT, "liuqin-pass task_us=%llu passes=%u timed=%u dropped=%u invalid=%u sum_us=%llu flags=%#llx kinds=%{public}s top=%{public}s links=%{public}s",
-           taskNs / 1000, recording.passCount, timed, dropped, invalid, sumUs, recording.tuningFlags, kindsText, topText, links);
+    char modes[kMaxTimedPasses + 1] = {};
+    unsigned condMask = 0;
+    for (uint32_t i = 0; i < timed; ++i) {
+        modes[i] = samples[i].mode;
+        if (samples[i].conditional) condMask |= 1u << i;
+    }
+    os_log(OS_LOG_DEFAULT, "liuqin-pass task_us=%llu passes=%u timed=%u dropped=%u invalid=%u sum_us=%llu flags=%#llx modes=%{public}s cond=%#x kinds=%{public}s top=%{public}s links=%{public}s",
+           taskNs / 1000, recording.passCount, timed, dropped, invalid, sumUs, recording.tuningFlags, modes, condMask, kindsText, topText, links);
 }
 
 Recording::Times Recording::finish(bool ran) {

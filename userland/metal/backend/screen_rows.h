@@ -13,6 +13,7 @@ struct ScreenRows {
     uint32_t width;                                    // the screen's, and the frame's height
     uint32_t half;                                     // the frame has 16-bit floats, red first, instead of the screen's bytes
     uint32_t linear;                                   // and they are not encoded with sRGB's curve yet
+    uint32_t texture;                                  // non-sRGB sampled BGRA view, TurnTxf only
 };
 constexpr uint32_t screenBlock = 4;
 

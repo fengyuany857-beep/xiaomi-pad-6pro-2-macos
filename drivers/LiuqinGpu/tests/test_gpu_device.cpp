@@ -1000,8 +1000,47 @@ static void shares()
     CHECK(of("quick") && jobs==1 && us<30000);
 }
 
+extern "C" unsigned liuqin_ws_bypasses;
+static void compositorPriority()
+{
+    for(int mode : {0,1}) {
+        Rig rig;
+        Client client(rig,"WindowServer",false),ws(rig,"WindowServer",true);
+        const auto a=client.queue(),b=ws.queue();
+        const auto prior=__atomic_load_n(&liuqin_ws_bypasses,__ATOMIC_RELAXED);
+        rig.device.halt(true);
+        client.submit(a.handle,{{client.ib(1)}});
+        client.submit(a.handle,{{client.ib(2)}});
+        ws.submit(b.handle,{{ws.ib(3)}});
+        ws.submit(b.handle,{{ws.ib(4)}});
+        __atomic_store_n(&liuqin_ws_priority,mode,__ATOMIC_RELAXED);
+        rig.device.halt(false);
+        rig.device.retired();
+        rig.run();
+        CHECK(rig.ran.size()==4 && rig.ran[0]==(mode?3u:1u) && rig.ran[1]==(mode?1u:2u)
+              && rig.ran[2]==(mode?4u:3u) && rig.ran[3]==(mode?2u:4u));
+        CHECK(__atomic_load_n(&liuqin_ws_bypasses,__ATOMIC_RELAXED)-prior==(mode?2u:0u));
+        __atomic_store_n(&liuqin_ws_priority,0,__ATOMIC_RELAXED);
+    }
+    Rig rig;
+    Client app(rig,"producer"),ws(rig,"WindowServer",true);
+    Rig::surface(1,Page,{&app.task,&ws.task});
+    const auto from=app.import(1),to=ws.import(1);
+    const auto a=app.queue(),b=ws.queue();
+    rig.device.halt(true);
+    app.submit(a.handle,{{app.ib(5)},{{from.handle,GpuSurfaceWrite,0}}});
+    ws.submit(b.handle,{{ws.ib(6)},{{to.handle,GpuSurfaceRead,0}}});
+    __atomic_store_n(&liuqin_ws_priority,1,__ATOMIC_RELAXED);
+    rig.device.halt(false);
+    rig.device.retired();
+    rig.run();
+    CHECK(rig.ran.size()==2 && rig.ran[0]==5 && rig.ran[1]==6);
+    __atomic_store_n(&liuqin_ws_priority,0,__ATOMIC_RELAXED);
+}
+
 int main()
 {
+    compositorPriority();
     std::setvbuf(stdout,nullptr,_IONBF,0);
     memory();closing();imports();budget();purgeable();purgeRace();surfaces();presenting();notes();surfacePages();
     order();surfaceOrder();promises();governor();limits();fairness();fullRing();zeros();cpuLocks();surfacePurge();waiting();sharedEvents();dying();

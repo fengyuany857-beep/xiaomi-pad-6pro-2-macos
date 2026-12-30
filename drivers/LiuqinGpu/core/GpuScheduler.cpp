@@ -2,6 +2,8 @@
 #include "GpuScheduler.h"
 #include "AdrenoPM4.h"
 
+extern "C" { int liuqin_ws_priority=0; unsigned liuqin_ws_bypasses=0; }
+
 static bool passed(uint32_t fence,uint32_t seq) {return int32_t(fence-seq)>=0;}
 
 bool GpuScheduler::init(NativeAdrenoRing *ring,const volatile uint32_t *fence)
@@ -52,6 +54,30 @@ IOReturn GpuScheduler::place(bool *placed)
     *placed=false;
     if(halted_)return kIOReturnSuccess;
     IOReturn status=kIOReturnSuccess;
+    if(__atomic_load_n(&liuqin_ws_priority,__ATOMIC_RELAXED)==1) {
+        // Only bypass one ready client before returning to the oldest ready job.
+        // A full ring must not consume that client's turn.
+        for(;;) {
+            GpuJob **first=nullptr,**pick=nullptr;
+            for(GpuJob **at=&pending_.first;*at;at=&(*at)->next) {
+                if(!runnable(*at))continue;
+                if(!first)first=pick=at;
+                if(yielded_ || (*at)->skipped)break;
+                if((*at)->compositor) {pick=at;break;}
+            }
+            if(!pick)break;
+            GpuJob *job=*pick,*next=job->next;
+            if((status=emit(job)))break;
+            *pick=next;
+            if(!next)pending_.last=pick;
+            yielded_=pick!=first;
+            if(yielded_)__atomic_fetch_add(&liuqin_ws_bypasses,1u,__ATOMIC_RELAXED);
+            *placed=true;
+        }
+        complete();
+        return status==kIOReturnBusy?kIOReturnSuccess:status;
+    }
+    yielded_=false;
     for(bool again=true;again;) {
         again=false;                                   /* a job placed can be what an earlier one waits for */
         for(GpuJob **at=&pending_.first;*at;) {

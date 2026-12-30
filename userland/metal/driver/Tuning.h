@@ -18,6 +18,8 @@ constexpr uint64_t kFlagDisableAutotuneLinearGmem = 1ull << 0;
 constexpr uint64_t kFlagDisablePassTiming = 1ull << 1;
 // Bit 2: sample pass-level GPU timing every 16 WindowServer tasks instead of 120.
 constexpr uint64_t kFlagFrequentPassTiming = 1ull << 2;
+constexpr uint64_t kFlagEmptyBins = 1ull << 3;
+constexpr uint64_t kFlagTiledTurn = 1ull << 4;
 
 inline uint64_t envTuningFlags() {
     static const uint64_t env = []() -> uint64_t {

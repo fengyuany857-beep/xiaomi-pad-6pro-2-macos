@@ -4,6 +4,7 @@
 #include "GpuTimeline.h"
 #include "NativeAdrenoRing.h"
 struct GpuConnection;
+extern "C" int liuqin_ws_priority;
 struct GpuSurface;
 
 /* A submission, from the call until its fence passed and its references went. */
@@ -19,6 +20,7 @@ struct GpuJob {
     GpuTimeline *held_by=nullptr;                      /* not in the line yet: on this timeline's list */
     GpuJob *next_marked=nullptr;                       /* jobs whose surfaces one thread marks */
     bool marking=false;                                /* that is not done: not on the ring yet */
+    bool compositor=false;
     uint32_t cold=0;                                   /* of its surfaces, those whose pages are not the GPU's yet; under the scheduler's lock */
     bool skipped=false;                                /* it runs nothing and still signals */
     bool stood=false;                                  /* the GPU was in it when a recovery that blamed nobody began */
@@ -77,6 +79,7 @@ private:
     uint64_t busy_since_=0;                            /* under completion_ */
     uint64_t done_at_=0;                               /* when the newest job ended; under completion_ */
     bool halted_=false;
+    bool yielded_=false;
     uint32_t words_[MaxIbs*4]{};
     bool runnable(GpuJob *);
     IOReturn emit(GpuJob *);

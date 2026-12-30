@@ -30,6 +30,7 @@ def summarize(path, expected_flags=None):
     pass_kind_us = Counter()
     pass_kind_cnt = Counter()
     pass_flags = Counter()
+    pass_modes = Counter()
     seen = set()
     for line in lines:
         if line in seen:
@@ -48,6 +49,9 @@ def summarize(path, expected_flags=None):
         if pmatch:
             seen.add(line)
             tail = line[pmatch.start():]
+            mode = re.search(r'\bmodes=([GS?]+)', tail)
+            if mode:
+                pass_modes.update(mode[1])
             pfields = {k: int(v, 0) for k, v in re.findall(r'\b(task_us|passes|timed|dropped|invalid|sum_us|flags)=(0x[0-9a-fA-F]+|\d+)', tail)}
             pass_stats['samples'] += 1
             for k in ('task_us', 'passes', 'timed', 'dropped', 'invalid', 'sum_us'):
@@ -102,6 +106,8 @@ def summarize(path, expected_flags=None):
         print(f"pass samples={s} avg_task_us={pass_stats['task_us']/s:.1f} avg_sum_us={pass_stats['sum_us']/s:.1f} "
               f"timed={pass_stats['timed']} dropped={pass_stats['dropped']} invalid={pass_stats['invalid']} "
               f"flags={dict(pass_flags)}")
+        if pass_modes:
+            print(f"Recorded render modes (G=GMEM, S=SYSMEM, ?=unknown): {dict(pass_modes)}")
         for name in ('surf_lin', 'surf_copy', 'priv', 'priv_pfv', 'shared', 'memless', 'other'):
             if pass_kind_cnt[name]:
                 print(f"  {name}_us={pass_kind_us[name]/s:.1f}/task ({pass_kind_us[name]/pass_kind_cnt[name]:.1f}/pass, n={pass_kind_cnt[name]})")
@@ -112,7 +118,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
     parser.add_argument('--allow-unpaired', action='store_true')
-    parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(8))
+    parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(32))
     args = parser.parse_args()
     if not summarize(args.log, args.expect_flags)['frame']['n']:
         if not args.allow_unpaired:

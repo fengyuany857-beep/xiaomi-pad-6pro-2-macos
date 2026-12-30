@@ -387,7 +387,7 @@ IOReturn GpuDevice::submit(GpuConnection *c,const void *input,size_t bytes,uint6
         status=resolveLocked(c,job,request,at);
         if(status)letGoLocked(job);
         else {
-            job->owner=c;++c->references;++c->unfinished;
+            job->owner=c;job->compositor=c->render_server;++c->references;++c->unfinished;
             job->context=c->id;job->pid=c->pid;
             job->value=*value=++job->queue->submitted;
             job->serial=++c->submitted;

@@ -30,3 +30,4 @@
 0029-tu-Wait-for-earlier-draws-without-the-fence-of-a-pass.patch
 0030-ir3-Only-skip-preamble-for-rematerializable-ldg-k-ba.patch
 0031-tu-autotune-Keep-linear-compositor-passes-in-GMEM.patch
+0032-tu-liuqin-pass-mode.patch

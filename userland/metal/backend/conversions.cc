@@ -28,10 +28,19 @@ static VkPipeline makeConversion(Device *d, std::span<const uint8_t> code) {
 bool canConvert(Device *d) {
     State &s = state(d);
     std::lock_guard lock(s.conversionsMutex);
-    for (size_t i = 0; i < std::size(s.conversions); i++)
+    for (size_t i = 0; i < size_t(Conversion::TurnTxf); i++)
         if (!s.conversions[i] && !(s.conversions[i] = makeConversion(d, {adreno_conversions[i].data, adreno_conversions[i].size})))
             return false;
     return true;
+}
+
+bool canTurnTxf(Device *d) {
+    State &s = state(d);
+    std::lock_guard lock(s.conversionsMutex);
+    constexpr size_t i = size_t(Conversion::TurnTxf);
+    if (!s.conversions[i])
+        s.conversions[i] = makeConversion(d, {adreno_conversions[i].data, adreno_conversions[i].size});
+    return s.conversions[i] != VK_NULL_HANDLE;
 }
 
 void convert(Device *d, VkCommandBuffer commands, Conversion conversion, uint64_t rows, uint32_t width, uint32_t height) {

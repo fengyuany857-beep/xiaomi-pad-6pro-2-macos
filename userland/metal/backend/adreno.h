@@ -134,8 +134,9 @@ void draw(VkCommandBuffer, uint64_t commands, uint32_t stride, uint64_t range, c
 // Fills the texture of the CodedRows at the address ROWS from their codes, or stores its colours there as codes; or copies CopiedRows of
 // WIDTH words; or puts a frame on the panel: ROWS is a ScreenRows, and the size is in blocks of screenBlock. The command buffer has another
 // compute pipeline and other push constants afterwards.
-enum class Conversion : uint8_t { Decode, Encode, Copy, Turn };
-constexpr size_t conversionCount = 4;
+enum class Conversion : uint8_t { Decode, Encode, Copy, Turn, TurnTxf };
+constexpr size_t conversionCount = 5;
+bool canTurnTxf(Device *);
 bool canConvert(Device *);                             // before convert; false when there is no memory for its pipelines
 void convert(Device *, VkCommandBuffer, Conversion, uint64_t rows, uint32_t width, uint32_t height);
 

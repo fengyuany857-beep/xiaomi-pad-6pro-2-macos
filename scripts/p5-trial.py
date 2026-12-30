@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--replay', type=Path, help='summarize a saved trial without reading the device')
 parser.add_argument('scene', nargs='?', choices=['idle', 'scroll', 'settings', 'resume'])
 parser.add_argument('--seconds', type=int, default=30, choices=range(1, 181), metavar='1..180')
-parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(8))
+parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(32))
 args = parser.parse_args()
 version = Path('/Library/Application Support/xiaomi-pad-6pro-2-macos/VERSION')
 
@@ -37,7 +37,7 @@ def capture():
                        stdout=stream, check=True)
     snapshot('after.txt')
     print('Input complete. Reading counters.', flush=True)
-    predicate = ('eventMessage BEGINSWITH "liuqin-frame " OR eventMessage BEGINSWITH "liuqin-compose " OR '
+    predicate = ('eventMessage BEGINSWITH "liuqin-turn " OR eventMessage BEGINSWITH "liuqin-frame " OR eventMessage BEGINSWITH "liuqin-compose " OR '
                  'eventMessage BEGINSWITH "liuqin-wall " OR eventMessage BEGINSWITH "liuqin-draw " OR '
                  'eventMessage BEGINSWITH "liuqin-buckets " OR eventMessage BEGINSWITH "liuqin-pass " OR '
                  'eventMessage BEGINSWITH "liuqin-pipeline " OR eventMessage BEGINSWITH "liuqin-metal-sync " OR '

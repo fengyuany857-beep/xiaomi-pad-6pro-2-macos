@@ -35,6 +35,8 @@ struct PassBucket {
 };
 
 struct PassSample {
+    char mode = '?';
+    bool conditional = false;
     uint32_t width = 0, height = 0, format = 0, groups = 0;
     uint64_t areaPixels = 0, blendPixels = 0, fetchPixels = 0;
     uint32_t surface = 0, same = 0, reads = 0, writes = 0;
@@ -67,7 +69,7 @@ public:
         return matchingOutputs(_passSamples.get(), _timedPasses, surface);
     }
     uint32_t beginPassSample(VkCommandBuffer commands, const PassSample &sample);
-    void endPassSample(VkCommandBuffer commands, uint32_t slot);
+    void endPassSample(VkCommandBuffer commands, uint32_t slot, char mode);
 
     // These may be called on any thread. The first thing that could not be encoded is the failure, and none of the work runs.
     void fail(NSString *reason);

@@ -86,20 +86,26 @@ void decode(const Rows &rows) {
                              .src_type = nir_type_float32);
 }
 
-void encode(const Rows &rows) {
+nir_def *fetchTexel(const Rows &rows, nir_def *coord, nir_def *slot) {
     nir_builder *b = rows.b;
     nir_tex_instr *fetch = nir_tex_instr_create(b->shader, 3);
     fetch->op = nir_texop_txf;
     fetch->sampler_dim = GLSL_SAMPLER_DIM_2D;
     fetch->coord_components = 2;
     fetch->dest_type = nir_type_float32;
-    fetch->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, rows.at);
+    fetch->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, coord);
     fetch->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_int(b, 0));
-    fetch->src[2] = nir_tex_src_for_ssa(nir_tex_src_texture_handle, descriptor(b, rows.slot()));
+    fetch->src[2] = nir_tex_src_for_ssa(nir_tex_src_texture_handle, descriptor(b, slot));
     nir_def_init(&fetch->instr, &fetch->def, 4, 32);
     nir_builder_instr_insert(b, &fetch->instr);
 
-    nir_def *rgb = nir_trim_vector(b, &fetch->def, 3), *alpha = nir_channel(b, &fetch->def, 3);
+    return &fetch->def;
+}
+
+void encode(const Rows &rows) {
+    nir_builder *b = rows.b;
+    nir_def *value = fetchTexel(rows, rows.at, rows.slot());
+    nir_def *rgb = nir_trim_vector(b, value, 3), *alpha = nir_channel(b, value, 3);
     rgb = nir_bcsel(b, rows.isCurved(), mirrored(b, rgb, fromLinear), rgb);
     nir_def *texel = nir_vec4(b, nir_channel(b, rgb, 0), nir_channel(b, rgb, 1), nir_channel(b, rgb, 2), alpha);
     texel = nir_fadd_imm(b, nir_fmul_imm(b, texel, range), black);
@@ -163,6 +169,27 @@ void turn(const Rows &rows) {
         nir_store_global(b, nir_ior_imm(b, nir_vec(b, across, side), 0xff000000),
                          pixel(offsetof(adreno::ScreenRows, screen), offsetof(adreno::ScreenRows, screenBytesPerRow), x, nir_iadd_imm(b, y, j), 4),
                          .align_mul = 4);
+    }
+}
+
+// The sampled UNORM view returns logical RGBA. The panel expects B,G,R,ff in memory.
+void turnTxf(const Rows &rows) {
+    nir_builder *b = rows.b;
+    constexpr unsigned side = adreno::screenBlock;
+    nir_def *xy = nir_imul_imm(b, rows.at, side);
+    nir_def *x = nir_channel(b, xy, 0), *y = nir_channel(b, xy, 1);
+    nir_def *last = nir_isub(b, rows.word(offsetof(adreno::ScreenRows, width)), x);
+    nir_def *slot = rows.word(offsetof(adreno::ScreenRows, texture));
+    for (unsigned j = 0; j < side; ++j) {
+        nir_def *line = nir_iadd_imm(b, y, j), *packed[side];
+        for (unsigned i = 0; i < side; ++i) {
+            nir_def *coord = nir_vec2(b, line, nir_iadd_imm(b, last, -1 - int(i)));
+            nir_def *v = nir_f2u32(b, nir_fround_even(b, nir_fmul_imm(b, fetchTexel(rows, coord, slot), 255)));
+            packed[i] = nir_ior_imm(b, nir_ior(b, nir_channel(b, v, 2),
+                nir_ior(b, nir_ishl_imm(b, nir_channel(b, v, 1), 8), nir_ishl_imm(b, nir_channel(b, v, 0), 16))), 0xff000000);
+        }
+        nir_def *off = nir_iadd(b, nir_imul(b, line, rows.word(offsetof(adreno::ScreenRows, screenBytesPerRow))), nir_imul_imm(b, x, 4));
+        nir_store_global(b, nir_vec(b, packed, side), nir_iadd(b, rows.address(offsetof(adreno::ScreenRows, screen)), nir_u2u64(b, off)), .align_mul = 4);
     }
 }
 
@@ -249,7 +276,7 @@ int main() {
         printf("{tu_builtin_shader_%u, %zu},\n", i, sizes[i]);
     printf("};\n");
 
-    void (*const conversions[])(const Rows &) = {decode, encode, copy, turn}; // by adreno::Conversion
+    void (*const conversions[])(const Rows &) = {decode, encode, copy, turn, turnTxf}; // by adreno::Conversion
     for (unsigned i = 0; i < std::size(conversions); i++)
         if (!(sizes[i] = printConversion(compiler, i, conversions[i])))
             return 1;

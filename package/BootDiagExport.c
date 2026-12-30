@@ -72,6 +72,31 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_wifi_log, CTLTYPE_STRING | CTLFLAG_RD | CTLF
 // a setting to 0 after 60 s, so a
 // variant that stalls en0 recovers on its own. It is judged by the "awdl: md" lines of kern.unixnu_wifi_log.
 extern int nw_awdl_diag_rxcfg(int set, int value) __attribute__((weak_import));
+extern int liuqin_ws_priority __attribute__((weak_import));
+extern unsigned liuqin_ws_bypasses __attribute__((weak_import));
+static int unixnu_ws_bypasses SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_ws_bypasses) return ENOTSUP;
+  int value = (int)__atomic_load_n(&liuqin_ws_bypasses, __ATOMIC_RELAXED);
+  return sysctl_handle_int(oidp, &value, 0, req);
+}
+static const char d_ws_bypasses[] BDE_DC = "Ready compositor jobs advanced";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_ws_bypasses, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_ws_bypasses, "I", d_ws_bypasses);
+static int unixnu_ws_priority SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&liuqin_ws_priority) return ENOTSUP;
+  int value = __atomic_load_n(&liuqin_ws_priority, __ATOMIC_RELAXED);
+  int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  if (value != 0 && value != 1) return EINVAL;
+  __atomic_store_n(&liuqin_ws_priority, value, __ATOMIC_RELAXED);
+  return 0;
+}
+static const char d_ws_priority[] BDE_DC = "Bounded WindowServer ready job priority";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_ws_priority, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            NULL, 0, unixnu_ws_priority, "I", d_ws_priority);
+
 static int unixnu_awdl_rxcfg SYSCTL_HANDLER_ARGS {
 #pragma unused(arg1, arg2)
   if (!&nw_awdl_diag_rxcfg || !sheng_wifi_awdl_wanted()) return ENOTSUP;

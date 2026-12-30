@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #import "RenderPass.h"
+#include "Tuning.h"
+#include <cstring>
+#include <cstdlib>
+extern "C" void tu_liuqin_pass_begin(bool);
+extern "C" char tu_liuqin_pass_end(void);
 
 #include <algorithm>
 
@@ -385,11 +390,18 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
                 .samples = uint8_t(_samples),
             });
         }
+        const bool bins = (recording.tuningFlags & liuqin::kFlagEmptyBins) &&
+            kind == TargetKind::SurfLin && _colors == 1 && _samples == 1 && _layers == 1 &&
+            !_depth.texture && !_stencil.texture && colors[0].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD &&
+            colors[0].storeOp == VK_ATTACHMENT_STORE_OP_STORE && colors[0].resolveMode == VK_RESOLVE_MODE_NONE &&
+            std::strcmp(getprogname(), "WindowServer") == 0;
+        tu_liuqin_pass_begin(bins);
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
-        if (passSlot != UINT32_MAX) recording.endPassSample(commands, passSlot);
+        const char mode = tu_liuqin_pass_end();
+        if (passSlot != UINT32_MAX) recording.endPassSample(commands, passSlot, mode);
         if (regionTarget) [regionTarget writeBackIn:recording area:area];
         targets.writeBack(recording);
         for (PassPart *part : parts) part->copies.writeBack(recording);

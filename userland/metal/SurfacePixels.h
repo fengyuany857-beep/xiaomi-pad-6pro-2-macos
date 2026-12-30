@@ -13,7 +13,7 @@
  * DRM_FORMAT_MOD_QCOM_COMPRESSED) and the display controller reads them (Linux dpu_formats.c). The pixels are R, G, B, A in this order,
  * whatever the surface's format says: the display reads no other (mdp_format.c, ABGR8888 and ARGB8888). */
 /* On this tablet the picture is turned on its way to the panel, by the GPU (backend/screen.cc) or the display driver's CPU copy, and both read
- * plain rows from the front. So no surface is compressed here, whatever type it came with. */
+ * plain rows from the front. Shared surfaces stay linear. The optional screen staging image is private. */
 #ifndef SURFACE_COMPRESSION
 #define SURFACE_COMPRESSION 0
 #endif

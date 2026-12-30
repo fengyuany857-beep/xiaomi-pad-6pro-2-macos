@@ -68,6 +68,7 @@ def prepare(store, tree):
             mirror({p.relative_to(fresh): p for p in fresh.rglob('*') if p.is_file()}, tree)
         stamp.write_text(wanted)
     mirror({Path('shader_abi.h'): METAL / 'shader_abi.h', Path('backend/gpu_abi.h'): REPO / 'drivers/LiuqinGpu/core/gpu_abi.h',
+            Path('SurfacePixels.h'): METAL / 'SurfacePixels.h', Path('driver/Tuning.h'): METAL / 'driver/Tuning.h',
             **{Path('backend', file.name): file for file in (METAL / 'backend').iterdir()}}, tree / 'src/freedreno/vulkan/darwin')
 
 
@@ -206,6 +207,12 @@ def build(tree, output, sdk=None, target=None, host_includes=None, jobs='6', dri
     without_kernel = 'freedreno-kmds=wsl'              # the one that adds nothing to Turnip
     host = Build(tree, output / 'build-host-compiler', [without_kernel, *checked], jobs=jobs)
     host_library = host.archive(output / 'host-compiler/libturnip.a', vulkan=False)
+    if sdk:
+        # Exercise the actual NIR before packaging the experimental screen pipeline.
+        probe = output / 'turn-p8'
+        run('c++', host.compile(METAL / 'tests/backend/turn.cpp', 'tu_shader.cc', output / 'turn-p8.o', '-std=c++20'),
+            host_library, '-lz', '-lm', '-ldl', '-lpthread', '-o', probe)
+        run(probe)
     driver_options = [*driver_options, 'freedreno-kmds=darwin', f'turnip-builtin-shaders={builtin_shaders(host, host_library, output)}']
     if sdk:
         cross = darwin_cross(output, sdk, target)

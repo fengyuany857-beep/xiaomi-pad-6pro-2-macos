@@ -25,6 +25,9 @@ bool answer(nir_builder *b, nir_intrinsic_instr *instr, void *) {
     b->cursor = nir_before_instr(&instr->instr);
     nir_def *value = nullptr;
     switch (instr->intrinsic) {
+    case nir_intrinsic_bindless_resource_ir3:
+        // The txf model consumes this handle once the coordinate is constant.
+        return false;
     case nir_intrinsic_load_workgroup_id:
         value = nir_imm_ivec3(b, thread[0] / adreno::conversionThreads, thread[1] / adreno::conversionThreads, 0);
         break;
@@ -62,11 +65,37 @@ bool answer(nir_builder *b, nir_intrinsic_instr *instr, void *) {
     return true;
 }
 
-void run(const nir_shader_compiler_options *options) {
-    nir_shader *shader = conversion(options, turn);
+// Stand in for the texture unit only. Coordinates, rounding, address calculation
+// and stores still execute the generated NIR. No linear frame address is mapped.
+std::map<std::pair<uint32_t,uint32_t>, std::array<int,3>> texels;
+bool answerFetch(nir_shader *shader) {
+    bool progress = false;
+    nir_foreach_function_impl(impl, shader) {
+        nir_builder b = nir_builder_create(impl);
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr_safe(instr, block) {
+                if (instr->type != nir_instr_type_tex) continue;
+                nir_tex_instr *tex = nir_instr_as_tex(instr);
+                CHECK(tex->op == nir_texop_txf && tex->coord_components == 2);
+                const auto &coord = tex->src[0].src;
+                if (!nir_src_is_const(coord)) continue;
+                const auto &c = texels.at({nir_src_comp_as_uint(coord,0), nir_src_comp_as_uint(coord,1)});
+                b.cursor = nir_before_instr(instr);
+                nir_def_replace(&tex->def, nir_imm_vec4(&b,c[2]/255.f,c[1]/255.f,c[0]/255.f,0.25f));
+                progress = true;
+            }
+        }
+        if (progress) nir_progress(true, impl, nir_metadata_none);
+    }
+    return progress;
+}
+
+void run(const nir_shader_compiler_options *options, bool sampled) {
+    nir_shader *shader = conversion(options, sampled ? turnTxf : turn);
     for (bool progress = true; progress;) {
         progress = nir_shader_intrinsics_pass(shader, answer, nir_metadata_none, nullptr);
         progress |= nir_opt_constant_folding(shader);
+        if (sampled) progress |= answerFetch(shader);
         progress |= nir_opt_copy_prop(shader);
         progress |= nir_opt_dead_cf(shader);
         progress |= nir_opt_remove_phis(shader);
@@ -81,11 +110,12 @@ void run(const nir_shader_compiler_options *options) {
 
 float encoded(float x) { return x <= 0.0031308f ? x * 12.92f : 1.055f * powf(x, 1 / 2.4f) - 0.055f; }
 
-void check(const nir_shader_compiler_options *options, bool half, bool linear) {
+void check(const nir_shader_compiler_options *options, bool half, bool linear, bool sampled=false) {
     // More than a threadgroup wide, rows with room at their ends, and a frame across a multiple of 4 GiB.
     constexpr uint32_t width = 40, height = 24;
     const adreno::ScreenRows rows = {.frame = 0x1fffffe00, .screen = 0x4fffffc00, .frameBytesPerRow = height * (half ? 8 : 4) + 32,
-                                     .screenBytesPerRow = width * 4 + 64, .width = width, .half = half, .linear = linear};
+                                     .screenBytesPerRow = width * 4 + 64, .width = width, .half = half, .linear = linear, .texture = sampled ? 5u : 0u};
+    texels.clear();
     memory.clear();
     stored.clear();
     for (size_t i = 0; i < sizeof(rows); i += 4)
@@ -98,6 +128,7 @@ void check(const nir_shader_compiler_options *options, bool half, bool linear) {
             std::array<int, 3> &color = frame[{x, y}];
             if (!half) {
                 for (int &c : color) c = rand() % 256;
+                if (sampled) {texels[{x,y}] = color; continue;}
                 memory[at] = color[0] | color[1] << 8 | color[2] << 16 | uint32_t(rand() % 256) << 24;
                 continue;
             }
@@ -113,7 +144,7 @@ void check(const nir_shader_compiler_options *options, bool half, bool linear) {
     }
     for (thread[1] = 0; thread[1] < height / adreno::screenBlock; thread[1]++)
         for (thread[0] = 0; thread[0] < width / adreno::screenBlock; thread[0]++)
-            run(options);
+            run(options, sampled);
     CHECK(stored.size() == width * height);
     for (uint32_t y = 0; y < height; y++) {
         for (uint32_t x = 0; x < width; x++) {
@@ -137,7 +168,8 @@ int main() {
                            vk_default_allocator()) == VK_SUCCESS);
     const nir_shader_compiler_options *options = ir3_get_compiler_options(compiler.ir3);
     check(options, false, false);
+    check(options, false, false, true);
     check(options, true, false);
     check(options, true, true);
-    printf("turned frames: all passed\n");
+    printf("turned frames: linear, half, sRGB and sampled BGRA passed\n");
 }

@@ -1083,7 +1083,8 @@ static void theShaderSeesTheThreadgroup(Queue *queue) {
 static void conversionsCoverEveryTexel(Queue *queue) {
     CHECK(canConvert(device) && canConvert(device));
     const Allocation rows = allocation(sizeof(CodedRows));
-    for (Conversion conversion : {Conversion::Decode, Conversion::Encode, Conversion::Copy, Conversion::Turn}) {
+    CHECK(canTurnTxf(device));
+    for (Conversion conversion : {Conversion::Decode, Conversion::Encode, Conversion::Copy, Conversion::Turn, Conversion::TurnTxf}) {
         VkCommandBuffer buffer = commands();
         convert(device, buffer, conversion, rows.address, 37, 5);
         CHECK(run(queue, buffer));
