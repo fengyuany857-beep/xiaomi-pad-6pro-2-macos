@@ -21,6 +21,7 @@ struct Device {
     VkDevice handle;
     VkPipelineLayout layout;                           // of every pipeline: the heap and the push constants of shader_abi.h
     Limits limits;
+    VkPipelineCache pipelineCache = VK_NULL_HANDLE;    // process lifetime, same as handle
 };
 
 // The process's device, opened on the first call; null when the kernel has none.

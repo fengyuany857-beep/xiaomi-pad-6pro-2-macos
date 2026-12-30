@@ -33,6 +33,7 @@ extern "C" void native_touch_set_sink(void (*)(void *), void *) __attribute__((w
 extern "C" void native_buttons_set_sink(void (*)(void *, uint32_t), void *) __attribute__((weak_import));
 // Optional touch digitizer fed by the board touch probe (kits/sheng/TouchProbe.cpp): finger set published with a seqlock.
 extern "C" {
+volatile uint32_t liuqin_hid_counts[3];  // delivered, stationary repeats coalesced, failed
 extern volatile uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
 extern volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
@@ -304,6 +305,7 @@ class NativeHidInput : public IOHIDDevice {
     int prevIds[TOUCH_FINGERS]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[TOUCH_FINGERS]={},prevY[TOUCH_FINGERS]={};
     bool touchRetry=false;
+    unsigned stationaryFrames=0, retryCount=0;
     static unsigned transformCoordinate(int value,int maximum) {
         if(value<0)value=0;if(value>=maximum)value=maximum-1;
         return (unsigned)((long long)value*32767/(maximum-1));
@@ -372,15 +374,31 @@ class NativeHidInput : public IOHIDDevice {
                 ++slot;++downCount;
             }
         }
-        __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
         if(downCount>=2)edge::native_touch_hid_multi[0]=edge::native_touch_hid_multi[0]+1;
         if(downCount>edge::native_touch_hid_multi[1])edge::native_touch_hid_multi[1]=downCount;
         if(!slot){self->lastSeq=before;self->touchRetry=false;return;}
+        // At most three identical stationary reports between keepalives. Preserve
+        // every movement, ID change, retry and lift, including full-slot turnover.
+        bool same=!self->touchRetry && slot==downCount;
+        for(unsigned j=0;same && j<TOUCH_FINGERS;++j) {
+            if(j>=downCount)same=self->prevIds[j]<0;
+            else same=self->prevIds[j]==nextIds[j] && self->prevX[j]==nextX[j] && self->prevY[j]==nextY[j];
+        }
+        if(same && self->stationaryFrames<3) {
+            liuqin_hid_counts[1]=liuqin_hid_counts[1]+1;
+            ++self->stationaryFrames;
+            self->lastSeq=before;
+            return;
+        }
+        self->stationaryFrames=0;
         report[1+TOUCH_FINGERS*6]=(unsigned char)slot;
         IOBufferMemoryDescriptor *buffer=IOBufferMemoryDescriptor::withBytes(report,sizeof(report),kIODirectionNone);
         IOReturn result=buffer?self->submitReport(buffer):kIOReturnNoMemory;
         OSSafeReleaseNULL(buffer);
         if(result==kIOReturnSuccess) {
+            liuqin_hid_counts[0]=liuqin_hid_counts[0]+1;
+            self->retryCount=0;
+            __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
             self->lastSeq=before;
             self->touchRetry=false;
             for(unsigned j=0;j<TOUCH_FINGERS;++j) {
@@ -388,6 +406,8 @@ class NativeHidInput : public IOHIDDevice {
                 if(j<downCount){self->prevX[j]=nextX[j];self->prevY[j]=nextY[j];}
             }
         } else {
+            liuqin_hid_counts[2]=liuqin_hid_counts[2]+1;
+            if(self->retryCount<4)++self->retryCount;
             self->touchRetry=true;
         }
         if(native_touch_hid_reports<12)
@@ -438,7 +458,7 @@ class NativeHidInput : public IOHIDDevice {
         NativeHidInput *self=OSDynamicCast(NativeHidInput,owner);if(!self)return;
         if(self->touchRetry)self->touchSend();
         if(self->touchOnly) {
-            if(self->touchRetry)source->setTimeoutMS(1000);
+            if(self->touchRetry)source->setTimeoutMS(self->retryCount<4?16:1000);
             return;
         }
         native_hid_live_checkpoint(self);

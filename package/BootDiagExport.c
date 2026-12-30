@@ -569,6 +569,7 @@ extern size_t native_ufs_stats_text(char *buf, size_t cap) __attribute__((weak_i
 extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
 extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
 extern volatile uint32_t native_touch_frames __attribute__((weak_import));
+extern volatile uint32_t liuqin_hid_counts[3] __attribute__((weak_import));
 extern volatile int native_touch_error __attribute__((weak_import));
 extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
 extern volatile uint32_t native_touch_wake_diag[6] __attribute__((weak_import));
@@ -1501,6 +1502,10 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
       static const char f_ufs[] BL_DC_STR = "[ufs] %s\n";
       DD_PUT(f_ufs, urow);
     }
+  }
+  if (&liuqin_hid_counts) {
+    static const char f_hid_counts[] BL_DC_STR = "[touch hid] sent=%u stationary=%u failed=%u\n";
+    DD_PUT(f_hid_counts, liuqin_hid_counts[0], liuqin_hid_counts[1], liuqin_hid_counts[2]);
   }
   if (&native_touch_stage_done) {
     static const char f_touch[] BL_DC_STR =

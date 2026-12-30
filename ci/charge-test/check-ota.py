@@ -14,7 +14,7 @@ setup = runpy.run_path(str(root / 'scripts/check-installer.py'))['setup']
 assert setup.RELEASE == ota.API + '/releases/latest'
 assert setup.LATEST == 'https://github.com/' + ota.REPO + '/releases/latest/download/'
 assert f'github: "{ota.REPO}"' in (root / 'status/profile.json5').read_text()
-assert setup.number_of(ota.VERSION) > setup.number_of('0.1.11')
+assert setup.number_of(ota.VERSION) > setup.number_of('0.1.12')
 commit = 'a' * 40
 release = dict(id=42, tag_name=ota.VERSION, target_commitish=commit, draft=True, assets=[], html_url='local')
 calls = []

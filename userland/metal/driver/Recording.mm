@@ -100,6 +100,8 @@ static void measureComposition(const Recording &recording, uint64_t elapsed) {
     struct Sample {
         uint64_t us = 0, pixels = 0, savedBytes = 0;
         unsigned skipped = 0, partial = 0;
+        unsigned loads = 0, clears = 0, stores = 0;
+        uint64_t trimmed = 0;
         unsigned count = 0, late = 0, passes = 0, full = 0, copies = 0, conversions = 0;
     };
     static thread_local Sample sample;
@@ -111,15 +113,20 @@ static void measureComposition(const Recording &recording, uint64_t elapsed) {
     sample.pixels += recording.renderPixels;
     sample.passes += recording.passCount;
     sample.full += recording.fullPasses;
+    sample.trimmed += recording.trimmedPixels;
+    sample.loads += recording.loads;
+    sample.clears += recording.clears;
+    sample.stores += recording.stores;
     sample.copies += recording.copiedTargets;
     sample.skipped += recording.skippedLoads;
     sample.partial += recording.partialCopies;
     sample.savedBytes += recording.savedBytes;
     sample.conversions += recording.conversions;
     if (++sample.count == 120) {
-        os_log(OS_LOG_DEFAULT, "liuqin-compose n=120 avg_us=%llu late=%u passes=%u full=%u area_kpx=%llu copied_targets=%u conversions=%u skipped=%u partial=%u saved_kib=%llu",
+        os_log(OS_LOG_DEFAULT, "liuqin-compose n=120 avg_us=%llu late=%u passes=%u full=%u area_kpx=%llu copied_targets=%u conversions=%u skipped=%u partial=%u saved_kib=%llu trimmed_px=%llu loads=%u clears=%u stores=%u",
                sample.us / 120, sample.late, sample.passes, sample.full, sample.pixels / 1000,
-               sample.copies, sample.conversions, sample.skipped, sample.partial, sample.savedBytes / 1024);
+               sample.copies, sample.conversions, sample.skipped, sample.partial, sample.savedBytes / 1024,
+               sample.trimmed, sample.loads, sample.clears, sample.stores);
         sample = {};
     }
 }

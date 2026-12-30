@@ -4,11 +4,11 @@
 #import <Metal/Metal.h>
 #include <stdint.h>
 
-int main(void) {
+static int testPitch(unsigned pitch) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> queue = [device newCommandQueue];
-        enum { width = 517, height = 259, pitch = 521, prefix = 16 };
+        enum { width = 517, height = 259, prefix = 16 };
         const NSUInteger words = prefix + pitch * height + 16;
         id<MTLBuffer> buffer = [device newBufferWithLength:words * 4 options:MTLResourceStorageModeShared];
         MTLTextureDescriptor *shape = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -33,7 +33,7 @@ int main(void) {
         id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:descriptor error:&error];
         if (!pipeline) { NSLog(@"%@", error); return 3; }
         uint32_t *pixels = buffer.contents;
-        const MTLScissorRect rects[] = {{0,0,width,height}, {129,65,33,31}, {515,255,2,4}, {0,0,1,1}};
+        const MTLScissorRect rects[] = {{0,0,width,height}, {129,65,33,31}, {515,255,2,4}, {0,0,1,1}, {73,39,179,83}};
         for (unsigned test = 0; test < sizeof rects / sizeof rects[0]; ++test) {
             for (unsigned i = 0; i < words; ++i) pixels[i] = 0xff000000u | i;
             MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -46,7 +46,10 @@ int main(void) {
             MTLScissorRect rect = rects[test];
             if (test) {
                 [render setRenderPipelineState:pipeline];
-                [render setScissorRect:rect];
+                if (test == 4)
+                    [render setViewport:(MTLViewport){rect.x, rect.y, rect.width, rect.height, 0, 1}];
+                else
+                    [render setScissorRect:rect];
                 [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
             [render endEncoding];
@@ -63,7 +66,12 @@ int main(void) {
                 }
             }
         }
-        puts("PASS clear, partial, edge, single pixel, row padding and guards");
+        printf("PASS pitch=%u clear, partial, edge, single pixel, viewport, row padding and guards\n", pitch);
     }
     return 0;
+}
+
+int main(void) {
+    const int status = testPitch(521);
+    return status ? status : testPitch(528);  // 64-byte aligned row
 }

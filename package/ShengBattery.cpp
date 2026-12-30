@@ -62,6 +62,7 @@ namespace {
 // The keyboard thread only writes atomics. This service and its event source live for the platform lifetime.
 volatile int gKeyboardAttached = -1;
 IOInterruptEventSource *volatile gKeyboardInbox;
+volatile int gResumeSupply;
 volatile int gWatched;   // someone looks at the power figures (sheng_battery_watch)
 constexpr uint32_t kRequestMs = 2000, kRefreshMs = 60000, kSlowEvery = 10, kRing = 16, kMessage = 560;
 constexpr uint64_t kWatchMs = 3000;
@@ -469,9 +470,13 @@ class ShengBattery : public IOPMPowerSource {
             sheng_battmgr_keyboard(&self->bm, attached);
             self->pump();
         }
-        if (__atomic_exchange_n(&gWatched, 0, __ATOMIC_ACQ_REL) && self->wasUp && chargeNowMs() - self->lastRefreshMs >= kWatchMs) {
+        // A charger may have changed while the work loop was stopped. Queue a
+        // full refresh behind any current request without resetting authentication.
+        const bool resumed = __atomic_exchange_n(&gResumeSupply, 0, __ATOMIC_ACQ_REL);
+        const bool watched = __atomic_exchange_n(&gWatched, 0, __ATOMIC_ACQ_REL);
+        if (self->wasUp && (resumed || (watched && chargeNowMs() - self->lastRefreshMs >= kWatchMs))) {
             self->lastRefreshMs = chargeNowMs();
-            sheng_battmgr_refresh(&self->bm, 0);
+            sheng_battmgr_refresh(&self->bm, resumed ? 1 : 0);
             self->pump();
         }
         for (;;) {
@@ -577,6 +582,12 @@ extern "C" void sheng_battery_watch(void) {
     IOInterruptEventSource *inbox = __atomic_load_n(&gKeyboardInbox, __ATOMIC_ACQUIRE);
     if (!inbox || __atomic_exchange_n(&gWatched, 1, __ATOMIC_ACQ_REL)) return;
     inbox->interruptOccurred(nullptr, nullptr, 0);
+}
+
+extern "C" void liuqin_battery_after_sleep(void) {
+    IOInterruptEventSource *inbox = __atomic_load_n(&gKeyboardInbox, __ATOMIC_ACQUIRE);
+    if (inbox && !__atomic_exchange_n(&gResumeSupply, 1, __ATOMIC_ACQ_REL))
+        inbox->interruptOccurred(nullptr, nullptr, 0);
 }
 
 // Called by BatteryProbe.cpp once this file's classes are registered.

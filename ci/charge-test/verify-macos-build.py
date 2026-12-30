@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import plistlib
 import struct
 import subprocess
 import sys
@@ -20,7 +21,7 @@ import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
 DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout', 'offline-legacy-unit-scale', 'charge-auth', 'fb-gpu')
-VERSION = '0.1.12'
+VERSION = '0.1.13'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
@@ -100,6 +101,7 @@ def check_volume(image, revisions, expected_display):
     require(addon[:8] == b'NGPUADD2', '启动负载缺少 MiPadTools 所在的附加包')
     count, _, end = struct.unpack_from('<IIQ', addon, 8)
     at = 24
+    verified = {'kernel': kernel}
     for _ in range(count):
         n, _, size, compressed = struct.unpack_from('<IIQQ', addon, at)
         at += 24
@@ -109,10 +111,22 @@ def check_volume(image, revisions, expected_display):
             executable = zlib.decompress(addon[at:at + compressed])
             require(len(executable) == size and b'LiuqinBatterySOCValid\0' in executable
                     and b'panel.power.val.adapter\0' in executable, '启动负载内的 MiPadTools 缺少遥测修订')
-            return {'kernel': kernel, 'MiPadTools': digest(executable)}
+            verified['MiPadTools'] = digest(executable)
+        elif name == b'Library/LaunchDaemons/org.unixnu.liuqin.bootlog.plist':
+            raw = zlib.decompress(addon[at:at + compressed])
+            job = plistlib.loads(raw)
+            require(job.get('RunAtLoad') and job['ProgramArguments'] ==
+                    ['/bin/sh', '-c', (ROOT / 'scripts/archive-prev-log.sh').read_text()], '启动日志归档任务不匹配')
+            verified['bootlog'] = digest(raw)
+        elif name == b'GPUBundles/TurnipMetal.bundle/Contents/MacOS/TurnipMetal':
+            driver = zlib.decompress(addon[at:at + compressed])
+            require(all(marker in driver for marker in (b'trimmed_px=', b'liuqin-pipeline', b'liuqin-metal-sync', b'future=')),
+                    '启动负载缺少 0.1.13 图形驱动标记')
+            verified['TurnipMetal'] = digest(driver)
         at += (compressed + 7) & ~7
         require(at <= end == len(addon), '附加包成员超出范围')
-    require(False, '启动负载内缺少 MiPadTools 可执行文件')
+    require({'MiPadTools', 'bootlog', 'TurnipMetal'} <= verified.keys(), f'启动负载缺少组件，已找到 {list(verified)}')
+    return verified
 
 
 def read_installer_pack(image, folder):

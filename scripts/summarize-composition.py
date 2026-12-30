@@ -25,7 +25,8 @@ def summarize(path):
     for kind, data in totals.items():
         n = data['n']
         if not n:
-            print(f'{kind} missing or no valid samples')
+            print(f"{kind} groups={groups[kind]} no valid samples invalid={data['invalid']} "
+                  f"missing={data['missing']} early={data['early']} reversed={data['reversed']} future={data['future']}")
             continue
         print(f"{kind} groups={groups[kind]} n={n} late={100*data['late']/n:.2f}%")
         for key, value in sorted(data.items()):

@@ -215,12 +215,13 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
     VkCommandBuffer commands = recording.commands();
 
     bool matters = false;
-    VkRect2D drawn = {};
+    VkRect2D drawn = {}, scissored = {};
     uint8_t usedColors = 0;
     hazards.beginEncoder();
     for (PassPart *part : parts) {
         matters |= part->commandsMatter();
         drawn = join(drawn, part->drawn);
+        scissored = join(scissored, part->scissored);
         usedColors |= part->usedColors;
         part->copies.refresh(recording);
     }
@@ -293,10 +294,19 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         };
         const auto extent = rendering.renderArea.extent;
         recording.renderPixels += uint64_t(extent.width) * extent.height;
+        if (partial && drawn.extent.width && scissored.extent.width &&
+            (drawn.extent.width < scissored.extent.width || drawn.extent.height < scissored.extent.height)) {
+            const auto old = inWholeBlocks(scissored, recording.device->_gpu).extent;
+            recording.trimmedPixels += uint64_t(old.width) * old.height - uint64_t(extent.width) * extent.height;
+        }
         ++recording.passCount;
         if (extent.width == _width && extent.height == _height) ++recording.fullPasses;
         forEachAttachment([&](const Attachment &attachment) {
-            if (attachment.texture && attachment.texture->_copied) ++recording.copiedTargets;
+            if (!attachment.texture) return;
+            recording.loads += attachment.load == MTLLoadActionLoad;
+            recording.clears += attachment.load == MTLLoadActionClear;
+            recording.stores += stores(attachment.store);
+            if (attachment.texture->_copied) ++recording.copiedTargets;
         });
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)

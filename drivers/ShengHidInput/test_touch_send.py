@@ -23,6 +23,7 @@ harness = r"""
 using IOReturn = int;
 const IOReturn kIOReturnSuccess = 0, kIOReturnNoMemory = -1;
 const int kIODirectionNone = 0;
+uint32_t liuqin_hid_counts[3];
 uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
 int native_touch_ids[12], native_touch_xs[12], native_touch_ys[12];
 namespace edge { uint32_t native_touch_hid_multi[3]; }
@@ -45,6 +46,7 @@ struct NativeHidInput {
     int prevIds[10] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[10] = {}, prevY[10] = {};
     bool touchRetry = false;
+    unsigned stationaryFrames = 0, retryCount = 0;
     uint32_t hasActiveSlots = 0;
     bool fail = false;
     std::vector<std::vector<unsigned char>> reports;
@@ -94,6 +96,21 @@ void consume(const std::vector<unsigned char> &report, std::set<int> &active) {
 int main() {
     {
         NativeHidInput device;
+        frame(device, {1});
+        for (int i=0;i<3;i++) frame(device, {1});
+        assert(device.reports.size()==1 && liuqin_hid_counts[1]==3);
+        frame(device, {1});
+        assert(device.reports.size()==2);
+        frame(device, {1});
+        native_touch_seq+=2;
+        native_touch_xs[0]+=1;
+        device.touchSend();
+        assert(device.reports.size()==3);
+        frame(device, {});
+        assert(device.reports.size()==4 && device.reports.back()[1]==2);
+    }
+    {
+        NativeHidInput device;
         std::set<int> active;
         frame(device, {1,2,3,4,5,6,7,8,9,10});
         consume(device.reports.back(), active);
@@ -112,7 +129,7 @@ int main() {
         auto previous = device.reports.back();
         device.fail = true;
         frame(device, {});
-        assert(device.prevIds[0] == 1 && device.touchRetry);
+        assert(device.prevIds[0] == 1 && device.touchRetry && device.hasActiveSlots);
         device.fail = false;
         if (device.touchRetry) device.touchSend();
         auto report = device.reports.back();

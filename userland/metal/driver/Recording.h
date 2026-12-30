@@ -47,7 +47,8 @@ public:
     AdrenoDevice *__unsafe_unretained const device;
     Hazards hazards;
     Upkeep upkeep;
-    uint64_t renderPixels = 0;
+    uint64_t renderPixels = 0, trimmedPixels = 0;
+    uint32_t loads = 0, clears = 0, stores = 0;
     uint32_t passCount = 0;
     uint32_t fullPasses = 0;
     uint32_t copiedTargets = 0;

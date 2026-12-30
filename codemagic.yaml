@@ -1,5 +1,5 @@
 # Codemagic CI for the private Xiaomi Pad 6 Pro (liuqin) macOS charging-test branch.
-# Title: liuqin P4 120Hz 与快充候选版
+# Title: liuqin P5 120Hz 与快充候选版
 # Baseline: upstream fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7
 #           (d51c107c16dc8278d7a3c838b8062084a268e4fb)
 # Patch:    liuqin-0.1.7-usb-input-limit.patch from local commit
@@ -65,14 +65,14 @@ workflows:
           python3 scripts/check-status.py
 
   charge-test-macos:
-    name: liuqin P4 120Hz 与快充候选版 - macOS 负载与 pack
+    name: liuqin P5 120Hz 与快充候选版 - macOS 负载与 pack
     instance_type: mac_mini_m2
     max_build_duration: 120
     triggering:
       events:
         - push
       branch_patterns:
-        - pattern: 'p4/liuqin-0.1.12'
+        - pattern: 'p5/liuqin-0.1.13'
           include: true
           source: true
     environment:
@@ -83,7 +83,7 @@ workflows:
         CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
-        CHARGE_TEST_TITLE: "liuqin P4 120Hz 与快充候选版"
+        CHARGE_TEST_TITLE: "liuqin P5 120Hz 与快充候选版"
     scripts:
       - name: Preflight - provenance, Apple silicon, full Xcode, disk, network, host tests
         script: |
@@ -93,7 +93,7 @@ workflows:
           sha() { shasum -a 256 "$1" | awk '{print $1}'; }
           PROV="$ART/provenance/provenance.txt"
           {
-            echo "package: liuqin P4 120Hz 与快充候选版"
+            echo "package: liuqin P5 120Hz 与快充候选版"
             echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "build_id: ${CM_BUILD_ID:-unknown}"
             echo "commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
@@ -176,7 +176,9 @@ workflows:
           echo "=== host tests ==="
           python3 ci/charge-test/check-ota.py
           : > "$ART/test-results/host-tests.txt"
-          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status; do
+          python3 drivers/ShengHidInput/test_touch_send.py
+          python3 scripts/check-boot-archive.py
+          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status check-sleep check-gpu-levels; do
             echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
             python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
             echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
@@ -239,13 +241,14 @@ workflows:
             echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
             df -h "$MIPAD" | tee -a "$LOG/disk.txt"
           done
+          python3 scripts/check-gpu-core.py --unixnu "$MIPAD/UniXNU"
           python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
           import pathlib, sys
           image = pathlib.Path(sys.argv[1]).read_bytes()
-          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us='):
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-pipeline', b'liuqin-metal-sync'):
               if marker not in image:
-                  raise SystemExit(f'Missing P4 marker: {marker!r}')
-          print('P4 TurnipMetal markers verified')
+                  raise SystemExit(f'Missing P5 marker: {marker!r}')
+          print('P5 TurnipMetal markers verified')
           PYMARK
           echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
@@ -286,23 +289,23 @@ workflows:
             python3 scripts/check-liuqin.py
           ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
           echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
-          echo "=== STEP pack 0.1.12 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          echo "=== STEP pack 0.1.13 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
           for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
             [ -d "$bt" ] && make -C "$bt" -j1 2>&1 | tee "$LOG/macos-basetools-j1.log" || true
           done
-          if ! bash scripts/build-mac.sh pack 0.1.12 2>&1 | tee "$LOG/macos-pack-0.1.12.log"; then
-            echo "pack 0.1.12 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.12.log"
+          if ! bash scripts/build-mac.sh pack 0.1.13 2>&1 | tee "$LOG/macos-pack-0.1.13.log"; then
+            echo "pack 0.1.13 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.13.log"
             for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
               if [ -d "$bt" ]; then
                 make -C "$bt/VfrCompile" clean || true
                 make -C "$bt" -j1 2>&1 | tee -a "$LOG/macos-basetools-j1.log"
               fi
             done
-            bash scripts/build-mac.sh pack 0.1.12 2>&1 | tee -a "$LOG/macos-pack-0.1.12.log"
+            bash scripts/build-mac.sh pack 0.1.13 2>&1 | tee -a "$LOG/macos-pack-0.1.13.log"
           fi
           dt=$(( $(date +%s) - t0 ))
-          echo "STEP pack 0.1.12 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+          echo "STEP pack 0.1.13 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
           echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
           trap - EXIT
 
@@ -326,7 +329,7 @@ workflows:
           [ -n "$ZSTD" ] || { echo "zstd not found" >&2; exit 1; }
           EDK2=$(ls -d "$MIPAD"/UniXNU/out/feeds/mu_basecore-* | head -1)
           echo "edk2 tree: $EDK2"
-          tar -C "$MIPAD" -cf - pack/0.1.12 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
+          tar -C "$MIPAD" -cf - pack/0.1.13 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
           shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
           cat "$ART/charge-pack.tar.zst.sha256"
           ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
@@ -343,7 +346,7 @@ workflows:
       - cm-artifacts/logs/*
 
   charge-test-linux:
-    name: liuqin P4 120Hz 与快充候选版 - Linux 组装 installer.img
+    name: liuqin P5 120Hz 与快充候选版 - Linux 组装 installer.img
     instance_type: linux_x2
     max_build_duration: 60
     environment:
@@ -351,7 +354,7 @@ workflows:
         - charge-test
       vars:
         CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
-        CHARGE_TEST_TITLE: "liuqin P4 120Hz 与快充候选版"
+        CHARGE_TEST_TITLE: "liuqin P5 120Hz 与快充候选版"
     scripts:
       - name: Install Linux packaging dependencies
         script: |
@@ -382,10 +385,10 @@ workflows:
           ART="$CM_BUILD_DIR/cm-artifacts"
           cd "$CM_BUILD_DIR"
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.12 and edk2=$EDK2"
+          echo "using pack/0.1.13 and edk2=$EDK2"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.12 --edk2 "$EDK2" \
-            --changes "liuqin P4 120Hz 与快充候选版：保留原生分辨率与快充，优化合成目标局部复制，增加合成耗时和复制统计。" \
+            --pack pack/0.1.13 --edk2 "$EDK2" \
+            --changes "liuqin P5 120Hz 与快充候选版：保留原生分辨率与快充，增加唤醒校时、启动日志归档、触控去重、渲染区域优化及管线缓存。" \
             installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -397,13 +400,13 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.12', meta['version']
-          assert 'liuqin P4 120Hz 与快充候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.1.13', meta['version']
+          assert 'liuqin P5 120Hz 与快充候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin P4 120Hz 与快充候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin P5 120Hz 与快充候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
@@ -417,7 +420,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin P4 120Hz 与快充候选版"
+            echo "# liuqin P5 120Hz 与快充候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb)"
             echo "- patch: liuqin-0.1.7-usb-input-limit.patch (source commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c)"
@@ -430,13 +433,13 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
-          cat "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
+          } > "$ART/DELIVERY-liuqin P5 120Hz 与快充候选版.md"
+          cat "$ART/DELIVERY-liuqin P5 120Hz 与快充候选版.md"
     artifacts:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin P4 120Hz 与快充候选版.md
+      - cm-artifacts/DELIVERY-liuqin P5 120Hz 与快充候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
@@ -446,7 +449,7 @@ workflows:
       - cm-artifacts/macos-stage/verification/*
 
   charge-test-package:
-    name: liuqin P4 120Hz 与快充候选版 - macOS 交叉组装 installer.img
+    name: liuqin P5 120Hz 与快充候选版 - macOS 交叉组装 installer.img
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -455,7 +458,7 @@ workflows:
       xcode: 26.6
       vars:
         CODEMAGIC_APP_ID: 6b335071b9ff868c8310d1b3
-        CHARGE_TEST_TITLE: "liuqin P4 120Hz 与快充候选版"
+        CHARGE_TEST_TITLE: "liuqin P5 120Hz 与快充候选版"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -511,11 +514,11 @@ workflows:
           "$LLD" --version
           chmod +x scripts/build-start-stage.sh
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.12 and edk2=$EDK2"
+          echo "using pack/0.1.13 and edk2=$EDK2"
           export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.12 --edk2 "$EDK2" \
-            --changes "liuqin P4 120Hz 与快充候选版：保留原生分辨率与快充，优化合成目标局部复制，增加合成耗时和复制统计。" \
+            --pack pack/0.1.13 --edk2 "$EDK2" \
+            --changes "liuqin P5 120Hz 与快充候选版：保留原生分辨率与快充，增加唤醒校时、启动日志归档、触控去重、渲染区域优化及管线缓存。" \
             installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -527,13 +530,13 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.12', meta['version']
-          assert 'liuqin P4 120Hz 与快充候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.1.13', meta['version']
+          assert 'liuqin P5 120Hz 与快充候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin P4 120Hz 与快充候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin P5 120Hz 与快充候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
@@ -547,7 +550,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin P4 120Hz 与快充候选版"
+            echo "# liuqin P5 120Hz 与快充候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos tag 0.1.7 (d51c107c16dc8278d7a3c838b8062084a268e4fb)"
             echo "- patch: liuqin-0.1.7-usb-input-limit.patch (source commit 1ccd9c972b948cd147d41555a495e3f4dc34f87c)"
@@ -560,8 +563,8 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
-          cat "$ART/DELIVERY-liuqin P4 120Hz 与快充候选版.md"
+          } > "$ART/DELIVERY-liuqin P5 120Hz 与快充候选版.md"
+          cat "$ART/DELIVERY-liuqin P5 120Hz 与快充候选版.md"
       - name: Prepare GitHub draft if enabled
         script: |
           python3 ci/charge-test/ota.py draft
@@ -569,7 +572,7 @@ workflows:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin P4 120Hz 与快充候选版.md
+      - cm-artifacts/DELIVERY-liuqin P5 120Hz 与快充候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
