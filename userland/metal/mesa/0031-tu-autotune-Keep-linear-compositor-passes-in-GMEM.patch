@@ -48,11 +48,11 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
 +}
 
  /** Compile-time debug options **/
- 
+
 @@ -888,18 +912,25 @@
            */
           assert(image->id != 0);
- 
+
 -         /* Transient images are made anew each frame, so what identifies
 -          * their pass is their shape.
 +         /* Transient images are made anew each frame, and explicit linear
@@ -83,7 +83,7 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
              .load = pass->attachments[i].load,
              .store = pass->attachments[i].store,
 @@ -1084,6 +1115,7 @@
- 
+
           uint64_t total_draw_call_bandwidth = 0;
           uint64_t mean_samples = mean_samples_passed.get();
 +         bool cold_linear_prefer_gmem = false;
@@ -118,16 +118,16 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
 +                     uint64_t(pass->gmem_bandwidth_per_pixel) * 11 + draw_bw;
 +            }
           }
- 
+
           /* Drawcalls access the memory in SYSMEM rendering (ignoring CCU). */
 @@ -1103,7 +1158,7 @@
            */
           gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
- 
+
 -         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
 +         bool select_sysmem = !cold_linear_prefer_gmem && sysmem_bandwidth <= gmem_bandwidth;
           render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
- 
+
           UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;
--- 
+--
 2.43.0

@@ -26,12 +26,12 @@ diff --git a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c b/src/freedreno/ir3/
 @@ -500,6 +500,9 @@
         nir_intrinsic_align_offset(intrin) % 16 != 0)
        return false;
- 
+
 +   if (!ir3_def_is_rematerializable_for_preamble(intrin->src[0].ssa, NULL))
 +      return false;
 +
     enum gl_access_qualifier access = nir_intrinsic_access(intrin);
     return (access & ACCESS_NON_WRITEABLE) && (access & ACCESS_CAN_SPECULATE);
  }
--- 
+--
 2.43.0
