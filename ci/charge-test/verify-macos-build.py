@@ -120,7 +120,9 @@ def check_volume(image, revisions, expected_display):
             verified['bootlog'] = digest(raw)
         elif name == b'GPUBundles/TurnipMetal.bundle/Contents/MacOS/TurnipMetal':
             driver = zlib.decompress(addon[at:at + compressed])
-            require(all(marker in driver for marker in (b'trimmed_px=', b'liuqin-pipeline', b'liuqin-metal-sync', b'future=')),
+            markers = (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'trimmed_px=',
+                       b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-pipeline', b'liuqin-metal-sync', b'future=')
+            require(len(driver) == size and all(marker in driver for marker in markers),
                     '启动负载缺少 0.1.13 图形驱动标记')
             verified['TurnipMetal'] = digest(driver)
         at += (compressed + 7) & ~7

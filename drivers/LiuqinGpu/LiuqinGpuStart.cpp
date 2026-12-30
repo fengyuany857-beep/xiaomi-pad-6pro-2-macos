@@ -59,7 +59,7 @@ void watch(void *self,wait_result_t)
         if(const uint32_t how=__atomic_exchange_n(&g->hang,0,__ATOMIC_ACQ_REL))
             recover(g,how&HangReported?"hang detected by the GPU":"the ring takes nothing any more",how&HangReported);
         else if(stuck)recover(g,stuck,true);
-        if(__atomic_exchange_n(&g->resumePending,0u,__ATOMIC_ACQ_REL))pairAttempts=40;
+        if(__atomic_exchange_n(&g->resumePending,0u,__ATOMIC_ACQ_REL))pairAttempts=60*LooksPerSecond;
         if(pairAttempts && !g->device.lost()) {
             const IOReturn result=liuqinPairAfterSleep(g->board,g->device);
             --pairAttempts;

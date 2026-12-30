@@ -4,6 +4,7 @@
 #import "States.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace {
 
@@ -84,6 +85,15 @@ void Draws::setViewports(const MTLViewport *viewports, NSUInteger count) {
             _viewportBounds = {{left, top}, {right - left, bottom - top}};
         }
     }
+    // Every graphics pipeline uses dynamic viewport/scissor. Cache only within
+    // this secondary buffer. Coverage above still uses the original doubles.
+    if (count == 1) {
+        if (_viewports == 1 && !std::memcmp(&_singleViewport, flipped, sizeof _singleViewport)) {
+            ++_part.reusedStates;
+            return;
+        }
+        _singleViewport = flipped[0];
+    }
     vkCmdSetViewportWithCount(_commands, uint32_t(count), flipped);
     if (count != _viewports) {
         _viewports = uint32_t(count);
@@ -96,7 +106,13 @@ void Draws::setScissors(const MTLScissorRect *rects, NSUInteger count) {
         const uint32_t x = uint32_t(std::min<NSUInteger>(rects[i].x, _pass.width())), y = uint32_t(std::min<NSUInteger>(rects[i].y, _pass.height()));
         const uint32_t width = uint32_t(std::min<NSUInteger>(rects[i].width, _pass.width() - x));
         const uint32_t height = uint32_t(std::min<NSUInteger>(rects[i].height, _pass.height() - y));
-        _scissors[i] = {{int32_t(x), int32_t(y)}, {width, height}};
+        const VkRect2D next = {{int32_t(x), int32_t(y)}, {width, height}};
+        if (count == 1 && _viewports == 1 && _scissorsSet == 1 &&
+            !std::memcmp(&_scissors[0], &next, sizeof next)) {
+            ++_part.reusedStates;
+            return;
+        }
+        _scissors[i] = next;
     }
     _scissorsSet = uint32_t(count);
     applyScissors();
@@ -283,8 +299,14 @@ bool Draws::prepare(const Topology &topology) {
         const int32_t x = std::max(v.offset.x, coverage.offset.x), y = std::max(v.offset.y, coverage.offset.y);
         const int32_t right = std::min(v.offset.x + int32_t(v.extent.width), coverage.offset.x + int32_t(coverage.extent.width));
         const int32_t bottom = std::min(v.offset.y + int32_t(v.extent.height), coverage.offset.y + int32_t(coverage.extent.height));
-        if (right > x && bottom > y) coverage = {{x, y}, {uint32_t(right - x), uint32_t(bottom - y)}};
+        // A disjoint clip must not expand another draw's load/store area.
+        // Keep the draw itself (vertex side effects, queries) and full fallback for empty passes.
+        coverage = right > x && bottom > y ? VkRect2D{{x, y}, {uint32_t(right - x), uint32_t(bottom - y)}} : VkRect2D{};
     }
+    ++_part.drawGroups;
+    const uint64_t px = uint64_t(coverage.extent.width) * coverage.extent.height;
+    if (_pipeline->_blendsColor) _part.blendPixels += px;
+    if (_pipeline->_fetchesColor) _part.fetchPixels += px;
     _part.drawn = join(_part.drawn, coverage);
     _part.scissored = join(_part.scissored, _scissor);
     _part.draws = true;

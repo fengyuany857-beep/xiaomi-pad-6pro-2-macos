@@ -167,6 +167,8 @@ bool wait(Device *, const Queue *, uint64_t value, uint64_t deadline);  // mach_
 bool wait(Device *, const Event *, uint64_t value, uint64_t deadline);  // the same
 constexpr size_t mostWaitPoints = 255;                 // that one call to the kernel can name
 bool waitAny(Device *, std::span<const EventPoint>);   // sleeps at once, until one is reached; false when the GPU is lost
+// Elapsed time needs no host clock pairing. Zero means missing, reversed or implausible.
+uint64_t gpuDurationNs(uint64_t start, uint64_t end);
 uint64_t hostTime(const Device *, uint64_t timestamp);                  // as mach_absolute_time
 uint64_t gpuTime(const Device *, uint64_t hostTime);                    // the timestamp of then
 constexpr uint64_t timestampsPerSecond = 19200000;

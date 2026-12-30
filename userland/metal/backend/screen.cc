@@ -19,6 +19,8 @@ struct FrameRecord {
 
 struct FrameStats {
     uint64_t prepare = 0, queue = 0, turn = 0, finish = 0, submitCall = 0, afterSubmit = 0;
+    uint64_t wall = 0, wallPrepare = 0, wallSubmit = 0, gpu = 0;
+    unsigned wallLate = 0, gpuCount = 0;
     unsigned missing = 0, early = 0, reversed = 0, future = 0;
     unsigned count = 0, invalid = 0, late = 0, queueLate = 0, turnLate = 0, half = 0;
 
@@ -28,16 +30,26 @@ struct FrameStats {
         std::memcpy(&ticks, record.contents, sizeof ticks);
         const uint64_t start = hostTime(d, ticks.start);
         const uint64_t end = hostTime(d, ticks.end);
-        if (!ticks.start || start < submitted || end < start || end > done) {
+        mach_timebase_info_data_t tb;
+        mach_timebase_info(&tb);
+        auto ns = [&](uint64_t t) { return t * tb.numer / tb.denom; };
+        wall += ns(done - before);
+        wallPrepare += ns(submitted - before);
+        wallSubmit += ns(returned - submitted);
+        wallLate += ns(done - before) > 8333333;
+        const uint64_t elapsed = gpuDurationNs(ticks.start, ticks.end);
+        const bool plausible = elapsed && elapsed <= ns(done - submitted) + 1000;
+        if (plausible) {
+            gpu += elapsed;
+            ++gpuCount;
+        }
+        if (!plausible || start < submitted || end < start || end > done) {
             ++invalid;
-            if (!ticks.start) ++missing;
+            if (!ticks.start || !ticks.end) ++missing;
+            else if (ticks.end <= ticks.start || end < start) ++reversed;
             else if (start < submitted) ++early;
-            else if (end < start) ++reversed;
             else ++future;
         } else {
-            mach_timebase_info_data_t tb;
-            mach_timebase_info(&tb);
-            auto ns = [&](uint64_t t) { return t * tb.numer / tb.denom; };
             prepare += ns(submitted - before);
             queue += ns(start - submitted);
             submitCall += ns(returned - submitted);
@@ -56,6 +68,8 @@ struct FrameStats {
             os_log(OS_LOG_DEFAULT, "liuqin-frame n=%u invalid=%u half=%u prepare_us=%llu submit_to_start_us=%llu turn_copy_us=%llu finish_us=%llu late=%u queue_late=%u turn_late=%u submit_call_us=%llu after_submit_us=%llu missing=%u early=%u reversed=%u future=%u",
                    count, invalid, half, prepare / divisor, queue / divisor, turn / divisor,
                    finish / divisor, late, queueLate, turnLate, submitCall / divisor, afterSubmit / divisor, missing, early, reversed, future);
+            os_log(OS_LOG_DEFAULT, "liuqin-wall n=120 late=%u total_us=%llu prepare_us=%llu submit_call_us=%llu gpu_n=%u turn_total_ns=%llu",
+                   wallLate, wall / 120000, wallPrepare / 120000, wallSubmit / 120000, gpuCount, gpu);
             *this = {};
         }
     }

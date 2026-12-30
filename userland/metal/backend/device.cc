@@ -90,6 +90,12 @@ void note(const char *text) {
     kernel::call(GpuMethodNote, line);
 }
 
+uint64_t gpuDurationNs(uint64_t start, uint64_t end) {
+    // Reject a reset or stale record before multiplying. Ten seconds is the watchdog horizon.
+    if (!start || end <= start || end - start > GpuNsToTicks(10000000000ULL)) return 0;
+    return GpuTicksToNs(end - start);
+}
+
 uint64_t hostTime(const Device *, uint64_t timestamp) {
     mach_timebase_info_data_t host;
     mach_timebase_info(&host);

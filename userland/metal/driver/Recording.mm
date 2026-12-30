@@ -94,26 +94,28 @@ void Recording::close() {
 }
 
 // Per completion thread. No extra GPU commands or waits.
-static void measureComposition(const Recording &recording, uint64_t elapsed) {
+static void measureComposition(const Recording &recording, uint64_t ns) {
     static const bool compositor = std::strcmp(getprogname(), "WindowServer") == 0;
     if (!compositor) return;
     struct Sample {
         uint64_t us = 0, pixels = 0, savedBytes = 0;
         unsigned skipped = 0, partial = 0;
         unsigned loads = 0, clears = 0, stores = 0;
-        uint64_t trimmed = 0;
+        uint64_t trimmed = 0, blend = 0, fetch = 0;
+        unsigned reused = 0, draws = 0;
         unsigned count = 0, late = 0, passes = 0, full = 0, copies = 0, conversions = 0;
     };
     static thread_local Sample sample;
-    mach_timebase_info_data_t tb;
-    mach_timebase_info(&tb);
-    const uint64_t ns = elapsed * tb.numer / tb.denom;
     sample.us += ns / 1000;
     sample.late += ns > 8333333;
     sample.pixels += recording.renderPixels;
     sample.passes += recording.passCount;
     sample.full += recording.fullPasses;
     sample.trimmed += recording.trimmedPixels;
+    sample.reused += recording.reusedStates;
+    sample.draws += recording.drawGroups;
+    sample.blend += recording.blendPixels;
+    sample.fetch += recording.fetchPixels;
     sample.loads += recording.loads;
     sample.clears += recording.clears;
     sample.stores += recording.stores;
@@ -127,6 +129,8 @@ static void measureComposition(const Recording &recording, uint64_t elapsed) {
                sample.us / 120, sample.late, sample.passes, sample.full, sample.pixels / 1000,
                sample.copies, sample.conversions, sample.skipped, sample.partial, sample.savedBytes / 1024,
                sample.trimmed, sample.loads, sample.clears, sample.stores);
+        os_log(OS_LOG_DEFAULT, "liuqin-draw n=120 groups=%u reused_states=%u blend_bounds_kpx=%llu fetch_bounds_kpx=%llu",
+               sample.draws, sample.reused, sample.blend / 1000, sample.fetch / 1000);
         sample = {};
     }
 }
@@ -138,8 +142,9 @@ Recording::Times Recording::finish(bool ran) {
         Times ticks;
         memcpy(&ticks, _times.contents, sizeof ticks);
         times = {adreno::hostTime(device->_gpu, ticks.start), adreno::hostTime(device->_gpu, ticks.end)};
-        if (ticks.start && ticks.end > ticks.start && times.end <= now)
-            measureComposition(*this, times.end - times.start);
+        // The two GPU writes share a counter even while the wake clock offset is stale.
+        if (const uint64_t ns = adreno::gpuDurationNs(ticks.start, ticks.end))
+            measureComposition(*this, ns);
     }
     // A client may keep the command buffer long after; what it used is free from here on.
     hazards.forEach([](AdrenoMemory *memory, bool) { if (memory->_surface) IOSurfaceDecrementUseCount(memory->_surface); });

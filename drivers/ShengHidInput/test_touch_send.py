@@ -4,7 +4,7 @@ import tempfile
 
 
 source = pathlib.Path(__file__).with_name("NativeHidInput.cpp").read_text()
-start = source.index("    void touchSend() {")
+start = source.index("    void sendAndSchedule() {")
 end = source.index("\n    // The button driver's thread", start)
 method = source[start:end].replace(
     '__asm__ volatile("dmb ish":::"memory");',
@@ -45,6 +45,10 @@ struct NativeHidInput {
     uint32_t lastSeq = 0;
     int prevIds[10] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
     int prevX[10] = {}, prevY[10] = {};
+    struct Timer {
+        unsigned ms = 0;
+        void setTimeoutMS(unsigned t) { ms=t; }
+    } timer, *retryTimer = &timer;
     bool touchRetry = false;
     unsigned stationaryFrames = 0, retryCount = 0;
     uint32_t hasActiveSlots = 0;
@@ -229,6 +233,27 @@ int main() {
             assert(gotX == px && gotY == py);
         }
         turned = false;
+    }
+    {
+        NativeHidInput device;
+        frame(device, {1});
+        native_touch_count = 0;
+        ++native_touch_seq; // producer is still writing the last lift
+        device.sendAndSchedule();
+        assert(device.timer.ms == 8 && device.touchRetry && device.hasActiveSlots);
+        ++native_touch_seq;
+        device.fail = true;
+        for (int i = 0; i < 5; ++i) {
+            device.sendAndSchedule();
+            assert(device.timer.ms == (i < 2 ? 16u : 1000u));
+            assert(device.touchRetry && device.hasActiveSlots);
+        }
+        device.fail = false;
+        device.sendAndSchedule();
+        assert(!device.touchRetry && !device.hasActiveSlots && !device.retryCount);
+        assert(device.reports.size() == 2 && device.reports.back()[1] == 2);
+        device.sendAndSchedule();
+        assert(device.reports.size() == 2);
     }
     std::puts("touchSend host regression: PASS");
 }

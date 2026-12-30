@@ -178,6 +178,7 @@ workflows:
           : > "$ART/test-results/host-tests.txt"
           python3 drivers/ShengHidInput/test_touch_send.py
           python3 scripts/check-boot-archive.py
+          python3 scripts/check-p5.py
           for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status check-sleep check-gpu-levels; do
             echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
             python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
@@ -245,7 +246,7 @@ workflows:
           python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
           import pathlib, sys
           image = pathlib.Path(sys.argv[1]).read_bytes()
-          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-pipeline', b'liuqin-metal-sync'):
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-pipeline', b'liuqin-metal-sync'):
               if marker not in image:
                   raise SystemExit(f'Missing P5 marker: {marker!r}')
           print('P5 TurnipMetal markers verified')

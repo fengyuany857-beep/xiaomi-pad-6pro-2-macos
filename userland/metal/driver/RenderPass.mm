@@ -223,6 +223,11 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         drawn = join(drawn, part->drawn);
         scissored = join(scissored, part->scissored);
         usedColors |= part->usedColors;
+        // Part encoding can be parallel. Reduce counters here, never in prepare().
+        recording.reusedStates += part->reusedStates;
+        recording.drawGroups += part->drawGroups;
+        recording.blendPixels += part->blendPixels;
+        recording.fetchPixels += part->fetchPixels;
         part->copies.refresh(recording);
     }
     leaveOutUnused(usedColors);

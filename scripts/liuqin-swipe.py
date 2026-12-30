@@ -25,6 +25,7 @@ seconds=int(sys.argv[1]) if len(sys.argv)>1 else 30
 out=csv.writer(sys.stdout)
 out.writerow('elapsed_s retires_per_s copy_per_s in_flight_per_s fence_waits_per_s touch_fr_per_s irq_per_s touch_err_per_s le4_17_per_s to8_33_per_s to16_67_per_s over16_67_per_s failed_per_s unpaired_per_s level_end busy_pct_end therm_cap_end'.split())
 start,previous,_=snapshot()
+wall_start=time.time()
 last=start
 for i in range(1,seconds*2+1):
     time.sleep(max(0,start+i/2-time.monotonic()))
@@ -34,3 +35,6 @@ for i in range(1,seconds*2+1):
     rates=[round((b-a)/(now-last),2) if a is not None and b is not None and b>=a else '' for a,b in zip(previous,current)]
     out.writerow([round(now-start,3),*rates,*gpu])
     last,previous=now,current
+if len(sys.argv)>2:
+    with open(sys.argv[2], 'x') as stream:
+        print(wall_start, wall_start + last - start, file=stream)

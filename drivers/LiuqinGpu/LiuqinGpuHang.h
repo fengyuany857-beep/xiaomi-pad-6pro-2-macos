@@ -31,6 +31,8 @@ private:
 inline IOReturn liuqinPairAfterSleep(const LiuqinGpuBoard &board,GpuDevice &device)
 {
     if(device.lost())return kIOReturnNotReady;
+    // Don't stall producers to poll a busy ring. Recheck after stopping submissions.
+    if(__atomic_load_n(board.fence,__ATOMIC_ACQUIRE)!=board.ring->lastSubmitted())return kIOReturnBusy;
     device.halt(true);
     IOReturn status=kIOReturnBusy;
     if(__atomic_load_n(board.fence,__ATOMIC_ACQUIRE)==board.ring->lastSubmitted()) {
