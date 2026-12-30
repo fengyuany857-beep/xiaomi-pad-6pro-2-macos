@@ -16,12 +16,41 @@ struct Segment {
     std::vector<adreno::EventPoint> waits, signals;
 };
 
+enum class TargetKind : uint8_t {
+    SurfLin = 0,
+    SurfCopy = 1,
+    Priv = 2,
+    PrivPfv = 3,
+    Shared = 4,
+    Memless = 5,
+    Other = 6,
+};
+constexpr size_t kTargetKindCount = 7;
+constexpr uint32_t kMaxTimedPasses = 24;
+
+struct PassBucket {
+    uint32_t passes = 0, fullPasses = 0, loads = 0, clears = 0, stores = 0, groups = 0;
+    uint64_t areaPixels = 0, blendPixels = 0, fetchPixels = 0;
+};
+
+struct PassSample {
+    uint32_t width = 0, height = 0, format = 0, groups = 0;
+    uint64_t areaPixels = 0, blendPixels = 0, fetchPixels = 0;
+    uint8_t kind = uint8_t(TargetKind::Other);
+    uint8_t load = 0, store = 0, full = 0, samples = 1;
+};
+
 class Recording {
 public:
     explicit Recording(AdrenoDevice *device);
 
     VkCommandBuffer commands();                        // to record in, outside any render pass
     void recordBarrier() { record(commands(), hazards.take()); }        // in front of the current scope
+
+    // Sampled pass-level GPU timing (WindowServer only; strictly outside render passes).
+    bool wantsPassTiming() const { return _samplePasses; }
+    uint32_t beginPassSample(VkCommandBuffer commands, const PassSample &sample);
+    void endPassSample(VkCommandBuffer commands, uint32_t slot);
 
     // These may be called on any thread. The first thing that could not be encoded is the failure, and none of the work runs.
     void fail(NSString *reason);
@@ -57,6 +86,8 @@ public:
     uint32_t skippedLoads = 0, partialCopies = 0;
     uint64_t savedBytes = 0;
     uint32_t conversions = 0;                          // each of which left another compute pipeline and other push constants behind
+    uint64_t tuningFlags = 0;
+    PassBucket buckets[kTargetKindCount] = {};
 
 private:
     std::vector<Segment> _segments;
@@ -64,6 +95,10 @@ private:
     std::vector<AdrenoResidencySet *> _residencySets;
     NSError *_Nullable _failure = nil;
     Slice _times = {};                                 // the GPU's, when it starts and when it is done
+    Slice _passTimes = {};                             // sampled per-pass GPU timestamps (strictly outside render passes)
+    PassSample _passSamples[kMaxTimedPasses] = {};
+    uint32_t _timedPasses = 0, _droppedTimedPasses = 0;
+    bool _samplePasses = false;
     os_unfair_lock _lock = OS_UNFAIR_LOCK_INIT;
 };
 

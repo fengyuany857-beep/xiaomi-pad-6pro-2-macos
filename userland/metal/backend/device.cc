@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #include "device.h"
 
+extern "C" void tu_liuqin_set_tuning_flags(uint64_t flags);
+
 namespace adreno {
 
 static bool makeDevice(Device *d) {
@@ -109,5 +111,7 @@ uint64_t gpuTime(const Device *, uint64_t hostTime) {
 }
 
 bool lost(const Device *) { return kernel::lost(); }
+
+void setTuningFlags(uint64_t flags) { tu_liuqin_set_tuning_flags(flags); }
 
 }  // namespace adreno

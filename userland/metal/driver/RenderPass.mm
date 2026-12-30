@@ -217,6 +217,8 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
     bool matters = false;
     VkRect2D drawn = {}, scissored = {};
     uint8_t usedColors = 0;
+    uint32_t passGroups = 0;
+    uint64_t passBlend = 0, passFetch = 0;
     hazards.beginEncoder();
     for (PassPart *part : parts) {
         matters |= part->commandsMatter();
@@ -225,11 +227,14 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         usedColors |= part->usedColors;
         // Part encoding can be parallel. Reduce counters here, never in prepare().
         recording.reusedStates += part->reusedStates;
-        recording.drawGroups += part->drawGroups;
-        recording.blendPixels += part->blendPixels;
-        recording.fetchPixels += part->fetchPixels;
+        passGroups += part->drawGroups;
+        passBlend += part->blendPixels;
+        passFetch += part->fetchPixels;
         part->copies.refresh(recording);
     }
+    recording.drawGroups += passGroups;
+    recording.blendPixels += passBlend;
+    recording.fetchPixels += passFetch;
     leaveOutUnused(usedColors);
     const bool partial = onlyLoads();
     const VkRect2D area = partial && drawn.extent.width && drawn.extent.height
@@ -298,14 +303,45 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             .pStencilAttachment = _stencil.texture ? &stencil : nullptr,
         };
         const auto extent = rendering.renderArea.extent;
-        recording.renderPixels += uint64_t(extent.width) * extent.height;
+        const uint64_t passArea = uint64_t(extent.width) * extent.height;
+        recording.renderPixels += passArea;
         if (partial && drawn.extent.width && scissored.extent.width &&
             (drawn.extent.width < scissored.extent.width || drawn.extent.height < scissored.extent.height)) {
             const auto old = inWholeBlocks(scissored, recording.device->_gpu).extent;
-            recording.trimmedPixels += uint64_t(old.width) * old.height - uint64_t(extent.width) * extent.height;
+            recording.trimmedPixels += uint64_t(old.width) * old.height - passArea;
         }
         ++recording.passCount;
-        if (extent.width == _width && extent.height == _height) ++recording.fullPasses;
+        const bool isFull = extent.width == _width && extent.height == _height;
+        if (isFull) ++recording.fullPasses;
+        const Attachment *primary = nullptr;
+        for (uint32_t i = 0; i < _colors; i++) {
+            if (_color[i].texture) {
+                primary = &_color[i];
+                break;
+            }
+        }
+        TargetKind kind = TargetKind::Other;
+        if (primary && primary->texture) {
+            AdrenoTexture *tex = primary->texture;
+            if (tex->_copied) kind = TargetKind::SurfCopy;
+            else if (tex->_memory && tex->_memory->_surface) kind = TargetKind::SurfLin;
+            else if (tex.storageMode == MTLStorageModeMemoryless) kind = TargetKind::Memless;
+            else if (tex.storageMode == MTLStorageModePrivate)
+                kind = (tex->_shape.usage & MTLTextureUsagePixelFormatView) ? TargetKind::PrivPfv : TargetKind::Priv;
+            else if (tex.storageMode == MTLStorageModeShared) kind = TargetKind::Shared;
+        }
+        PassBucket &bucket = recording.buckets[size_t(kind)];
+        ++bucket.passes;
+        if (isFull) ++bucket.fullPasses;
+        bucket.groups += passGroups;
+        bucket.areaPixels += passArea;
+        bucket.blendPixels += passBlend;
+        bucket.fetchPixels += passFetch;
+        if (primary && primary->texture) {
+            bucket.loads += primary->load == MTLLoadActionLoad;
+            bucket.clears += primary->load == MTLLoadActionClear;
+            bucket.stores += stores(primary->store);
+        }
         forEachAttachment([&](const Attachment &attachment) {
             if (!attachment.texture) return;
             recording.loads += attachment.load == MTLLoadActionLoad;
@@ -313,10 +349,28 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             recording.stores += stores(attachment.store);
             if (attachment.texture->_copied) ++recording.copiedTargets;
         });
+        uint32_t passSlot = UINT32_MAX;
+        if (recording.wantsPassTiming()) {
+            passSlot = recording.beginPassSample(commands, {
+                .width = extent.width,
+                .height = extent.height,
+                .format = primary && primary->texture ? uint32_t(primary->texture->_shape.pixelFormat) : 0u,
+                .groups = passGroups,
+                .areaPixels = passArea,
+                .blendPixels = passBlend,
+                .fetchPixels = passFetch,
+                .kind = uint8_t(kind),
+                .load = uint8_t(primary ? primary->load : 0),
+                .store = uint8_t(primary ? primary->store : 0),
+                .full = uint8_t(isFull),
+                .samples = uint8_t(_samples),
+            });
+        }
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
+        if (passSlot != UINT32_MAX) recording.endPassSample(commands, passSlot);
         if (regionTarget) [regionTarget writeBackIn:recording area:area];
         targets.writeBack(recording);
         for (PassPart *part : parts) part->copies.writeBack(recording);

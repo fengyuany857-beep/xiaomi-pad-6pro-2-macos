@@ -38,6 +38,7 @@ def capture():
     print('Input complete. Reading counters.', flush=True)
     predicate = ('eventMessage BEGINSWITH "liuqin-frame " OR eventMessage BEGINSWITH "liuqin-compose " OR '
                  'eventMessage BEGINSWITH "liuqin-wall " OR eventMessage BEGINSWITH "liuqin-draw " OR '
+                 'eventMessage BEGINSWITH "liuqin-buckets " OR eventMessage BEGINSWITH "liuqin-pass " OR '
                  'eventMessage BEGINSWITH "liuqin-pipeline " OR eventMessage BEGINSWITH "liuqin-metal-sync " OR '
                  'eventMessage CONTAINS "LIUQIN GPU: wake clock pair" OR '
                  '(process == "WindowServer" AND (eventMessage CONTAINS "Invalid event type: 11" OR '

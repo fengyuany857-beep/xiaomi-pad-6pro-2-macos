@@ -9,10 +9,44 @@ from pathlib import Path
 def summarize(path):
     totals = {kind: Counter() for kind in ('frame', 'wall', 'compose', 'draw')}
     groups = Counter()
+    buckets = {}
+    bucket_groups = 0
+    pass_stats = Counter()
+    pass_kind_us = Counter()
+    pass_kind_cnt = Counter()
+    pass_flags = Counter()
     seen = set()
     for line in path.read_text(errors='replace').splitlines():
+        if line in seen:
+            continue
+        bmatch = re.search(r'liuqin-buckets n=(\d+)', line)
+        if bmatch:
+            seen.add(line)
+            bucket_groups += 1
+            for name, vals in re.findall(r'\b(surf_lin|surf_copy|priv|priv_pfv|shared|memless|other)=(\d+/\d+/\d+/\d+/\d+/\d+/\d+/\d+)', line[bmatch.start():]):
+                nums = [int(x) for x in vals.split('/')]
+                cur = buckets.setdefault(name, [0] * 8)
+                for i, v in enumerate(nums):
+                    cur[i] += v
+            continue
+        pmatch = re.search(r'liuqin-pass task_us=(\d+)', line)
+        if pmatch:
+            seen.add(line)
+            tail = line[pmatch.start():]
+            pfields = {k: int(v, 0) for k, v in re.findall(r'\b(task_us|passes|timed|dropped|invalid|sum_us|flags)=(0x[0-9a-fA-F]+|\d+)', tail)}
+            pass_stats['samples'] += 1
+            for k in ('task_us', 'passes', 'timed', 'dropped', 'invalid', 'sum_us'):
+                pass_stats[k] += pfields.get(k, 0)
+            if 'flags' in pfields:
+                pass_flags[hex(pfields['flags'])] += 1
+            km = re.search(r'kinds=([^\s]+)', tail)
+            if km:
+                for name, us, cnt in re.findall(r'(surf_lin|surf_copy|priv|priv_pfv|shared|memless|other):(\d+)/(\d+)', km[1]):
+                    pass_kind_us[name] += int(us)
+                    pass_kind_cnt[name] += int(cnt)
+            continue
         match = re.search(r'liuqin-(frame|wall|compose|draw) n=\d+', line)
-        if not match or line in seen:
+        if not match:
             continue
         seen.add(line)
         kind = match[1]
@@ -43,6 +77,19 @@ def summarize(path):
                 print(f'  {key}={value/n:.1f}')
             elif key not in ('n', 'late'):
                 print(f'  {key}={value}')
+    if bucket_groups:
+        print(f'buckets groups={bucket_groups} fields=p/f/l/c/g/akpx/bkpx/fkpx')
+        for name in ('surf_lin', 'surf_copy', 'priv', 'priv_pfv', 'shared', 'memless', 'other'):
+            if name in buckets and buckets[name][0]:
+                print(f"  {name}={'/'.join(str(v) for v in buckets[name])}")
+    if pass_stats['samples']:
+        s = pass_stats['samples']
+        print(f"pass samples={s} avg_task_us={pass_stats['task_us']/s:.1f} avg_sum_us={pass_stats['sum_us']/s:.1f} "
+              f"timed={pass_stats['timed']} dropped={pass_stats['dropped']} invalid={pass_stats['invalid']} "
+              f"flags={dict(pass_flags)}")
+        for name in ('surf_lin', 'surf_copy', 'priv', 'priv_pfv', 'shared', 'memless', 'other'):
+            if pass_kind_cnt[name]:
+                print(f"  {name}_us={pass_kind_us[name]/s:.1f}/task ({pass_kind_us[name]/pass_kind_cnt[name]:.1f}/pass, n={pass_kind_cnt[name]})")
     return totals
 
 

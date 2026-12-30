@@ -173,6 +173,8 @@ uint64_t hostTime(const Device *, uint64_t timestamp);                  // as ma
 uint64_t gpuTime(const Device *, uint64_t hostTime);                    // the timestamp of then
 constexpr uint64_t timestampsPerSecond = 19200000;
 bool lost(const Device *);
+// Runtime A/B/A tuning flags forwarded to Turnip autotune (bit 0 disables linear/cold GMEM).
+void setTuningFlags(uint64_t flags);
 
 // ---- the panel, for the compositor
 
