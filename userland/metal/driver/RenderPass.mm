@@ -351,6 +351,20 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         });
         uint32_t passSlot = UINT32_MAX;
         if (recording.wantsPassTiming()) {
+            const auto surfaceID = [](AdrenoMemory *memory) -> uint32_t {
+                return memory && memory->_surface ? IOSurfaceGetID(memory->_surface) : 0;
+            };
+            const uint32_t surface = primary ? surfaceID(primary->texture->_memory) : 0;
+            uint32_t reads = 0, writes = 0, wholeDraws = 0;
+            for (const PassPart *part : parts) {
+                wholeDraws += part->wholeDraws;
+                // Only known shader accesses. An indirect binding may be absent.
+                for (const auto &entry : part->accesses.entries()) {
+                    const uint32_t mask = recording.priorOutputs(surfaceID(entry.memory));
+                    if (entry.state.reads & (bit(UnitVertex) | bit(UnitFragment))) reads |= mask;
+                    if (entry.state.writes & (bit(UnitVertex) | bit(UnitFragment))) writes |= mask;
+                }
+            }
             passSlot = recording.beginPassSample(commands, {
                 .width = extent.width,
                 .height = extent.height,
@@ -359,6 +373,11 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
                 .areaPixels = passArea,
                 .blendPixels = passBlend,
                 .fetchPixels = passFetch,
+                .surface = surface,
+                .same = recording.priorOutputs(surface),
+                .reads = reads,
+                .writes = writes,
+                .wholeDraws = wholeDraws,
                 .kind = uint8_t(kind),
                 .load = uint8_t(primary ? primary->load : 0),
                 .store = uint8_t(primary ? primary->store : 0),

@@ -77,6 +77,7 @@ extern volatile uint32_t native_keyboard_input_count __attribute__((weak_import)
 extern volatile uint32_t native_heat_limit_pm[4] __attribute__((weak_import));   // ThermalProbe.cpp
 uint64_t sheng_cpu_idle_mach(int cpu);
 void sheng_wifi_awdl_panel_power(int on) __attribute__((weak_import));   // WifiAwdl.cpp
+void liuqin_memory_speed(uint32_t busyPm, int touched, int screenOff, uint64_t ns);   // MemorySpeed.cpp
 }
 static_assert(sizeof(native_cpufreq_rec) == 32, "cpufreq record");
 enum {kCpuFreqRing = 32768};   // BootDiagExport.c CpuFreqRing
@@ -278,16 +279,19 @@ void governorThread(void *, wait_result_t) {
         if (framing) native_cpufreq_frame[1] = native_cpufreq_frame[1] + 1;
         const bool boost = !screenOff && (t < boostEnd);
         uint64_t busy[3] = {};   // per mille of the busiest CPU
+        uint32_t busyAll = 0;    // of all of them together
         for (unsigned c = 0; c < kCpus; ++c) {
             const uint64_t idle = sheng_cpu_idle_mach((int)c), di = idle - lastIdle[c];
             lastIdle[c] = idle;
             const uint64_t b = di >= dt ? 0 : (dt - di) * 1000 / dt;
             const int d = kCpuDomain[c];
+            busyAll += (uint32_t)b;
             if (b > busy[d]) busy[d] = b;
         }
         uint64_t ns = 0;
         absolutetime_to_nanoseconds(dt, &ns);
         winNs += ns;
+        liuqin_memory_speed(busyAll, boost, screenOff, ns);
         native_cpufreq_rec rec = {};
         rec.abs = t;
         rec.flags = (boost ? 1 : 0) | (framing ? 2 : 0);

@@ -10,6 +10,7 @@ Wi-Fi of the Xiaomi Pad 6 Pro: a QCA6490 on the SM8475's PCIe port 0.
 | `WifiControlSocket.cpp`: the socket between the kernel and the supplicant | official UniXNU-sheng (`package/WifiProbe.cpp`) |
 | `ath11k/awdl/`: AWDL on this chip, as hooks into ath11k (`ath11k-awdl.patch`) and what they call | after Ath12kWifi's `tools/patches/ath12k-awdl-*.patch` |
 | `ath11k/recovery/`: the radio's restart after its firmware died, and the firmware's reason | this repository; the layout of the memory dump as yzddmr6/onepluspad-2pro-macos documents it |
+| `ath11k/reorder/`: the frames the chip's reorder unit refuses, counted and, where a network needs them, handed on; the counts of frames to a group, by the chip and by its firmware | this repository, after what Qualcomm's own driver does |
 | AWDL itself | UniXNU/Ath12kWifi (`src/nw_awdl_*.c`) |
 | its interface awdl0 | `package/WifiAwdl.cpp` (official UniXNU-sheng) |
 | ath11k, MHI, mac80211, cfg80211 | Linux v7.0.14, pinned in `scripts/liuqin_wifi_sources.py`; not in this repository |

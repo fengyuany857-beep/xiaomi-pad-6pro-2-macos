@@ -5,6 +5,7 @@ Device repository for Xiaomi Pad 6 Pro (`liuqin`, SM8475, 12 GB + 256 GB, CSOT p
 ## Rules
 
 - It runs on one tablet; every start is in `reports/ram-starts.md`. Each hardware run needs the owner's explicit approval, a non-destructive `fastboot boot` first. Writing a partition, changing the slot and wiping data each need an approval of their own.
+- Versions are `major.release.test`: the third number goes up with every image flashed for a test, a release takes the number of the image that passed, and after it the second goes up and the third starts at 0 (0.1.x, then 0.2.0). The first changes only when the owner says so. Test images are not uploaded; push and publish only when the owner asks (docs/BUILD.md, 版本号).
 - Source-only repository: never commit or publish IPSW files, Apple images, build outputs (`*.img`, `*.fd`, `*.dbr`, `*.macho`, archives) or hardware dumps.
 - Keep `README.md` and `docs/` in step with the code and with what the tablet has shown: say what was tried where, and take out what no longer holds.
 - Keep the SoC-wide SM8475 source local in `soc/sm8475` unless a public shared repository is explicitly adopted; do not assume the SM8550 sheng source applies to liuqin.

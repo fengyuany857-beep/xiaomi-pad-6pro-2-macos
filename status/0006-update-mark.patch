@@ -1,0 +1,330 @@
+liuqin: a green mark in the menu bar while there is a new version
+
+Asked for by the owner. The mark stands before the menu bar's readings and goes with the update; without a newer release the item
+looks as before. Until now the app asked for new versions only when its panel was opened, and forgot the answer at the next login: it
+asks by itself now, a minute after the login or a sleep and then once a day, and again a quarter of an hour after a try that failed.
+
+diff --git a/src/MenuBarRenderer.h b/src/MenuBarRenderer.h
+index 595889c..1197f85 100644
+--- a/src/MenuBarRenderer.h
++++ b/src/MenuBarRenderer.h
+@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
+ 
+ @interface ErhaiMenuBarRenderer : NSObject
+ 
++// updateAvailable puts a green mark before the rest; without it the item looks as it always does.
++
+ // Computes a deduplication key for the current bar state; if unchanged from
+ // lastSignature (along with appearance and backing scale), callers can skip
+ // regenerating the menu bar image.
+@@ -16,7 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
+                             cpu:(ErhaiCpuSample)cpu
+                          memory:(ErhaiMemSample)mem
+                         network:(ErhaiNetSample)net
+-                          power:(ErhaiPowerSample)power;
++                          power:(ErhaiPowerSample)power
++                updateAvailable:(BOOL)updateAvailable;
+ 
+ // Rasterizes the menu bar content directly to a Retina CGImageRef for the given
+ // NSAppearance and backing scale factor, returning the logical width in points.
+@@ -25,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
+                                          memory:(ErhaiMemSample)mem
+                                         network:(ErhaiNetSample)net
+                                           power:(ErhaiPowerSample)power
++                                updateAvailable:(BOOL)updateAvailable
+                                      appearance:(nullable NSAppearance *)appearance
+                                           scale:(CGFloat)scale
+                                        outWidth:(CGFloat *)outWidth CF_RETURNS_RETAINED;
+diff --git a/src/MenuBarRenderer.m b/src/MenuBarRenderer.m
+index bdb8f28..99bb745 100644
+--- a/src/MenuBarRenderer.m
++++ b/src/MenuBarRenderer.m
+@@ -11,6 +11,7 @@ static const CGFloat kOuterMarginX    = 4.0;
+ static const CGFloat kItemGapX        = 11.0;
+ static const CGFloat kIconTextGapX    = 4.0;
+ static const CGFloat kNetDualColWidth = 64.0;
++static const CGFloat kUpdateGapX      = 7.0;
+ 
+ // What the power item shows: the system's draw by name, over the charger's input while plugged in; the input alone, beside the bolt,
+ // where nothing measures the draw.
+@@ -48,6 +49,7 @@ static NSImage *makeBarSymbol(NSString *name, CGFloat ptSize, NSFontWeight weigh
+     NSImage *_boltIcon;
+     NSImage *_boltFastIcon;
+     NSImage *_gaugeIcon;
++    NSImage *_updateIcon;
+     // The least width of each value, so the items do not jitter as digits change.
+     CGFloat _pctW;
+     CGFloat _netW;
+@@ -71,6 +73,7 @@ static NSImage *makeBarSymbol(NSString *name, CGFloat ptSize, NSFontWeight weigh
+     _boltFastIcon = makeBarSymbol(@"bolt.fill", barSize, NSFontWeightRegular, NSImageSymbolScaleMedium);
+     _gaugeIcon = makeBarSymbol(@"gauge.with.dots.needle.33percent", barSize, NSFontWeightRegular,
+                                NSImageSymbolScaleMedium);
++    _updateIcon = makeBarSymbol(@"arrow.up.circle.fill", barSize, NSFontWeightSemibold, NSImageSymbolScaleMedium);
+     NSDictionary *attrs = @{ NSFontAttributeName: _barFont };
+     _pctW = ceil([@"99%" sizeWithAttributes:attrs].width);
+     _netW = ceil([@"0.0 MB/s" sizeWithAttributes:attrs].width);
+@@ -87,7 +90,8 @@ static BOOL showsPower(ErhaiPrefs prefs, ErhaiPowerSample power) {
+                             cpu:(ErhaiCpuSample)cpu
+                          memory:(ErhaiMemSample)mem
+                         network:(ErhaiNetSample)net
+-                          power:(ErhaiPowerSample)power {
++                          power:(ErhaiPowerSample)power
++                updateAvailable:(BOOL)updateAvailable {
+     char rxBuf[24] = "0 KB/s";
+     char txBuf[24] = "0 KB/s";
+     BOOL txDominant = NO;
+@@ -99,7 +103,8 @@ static BOOL showsPower(ErhaiPrefs prefs, ErhaiPowerSample power) {
+     }
+     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
+     BOOL showPwr = showsPower(prefs, power);
+-    return [NSString stringWithFormat:@"ND%d|C%d:%@|M%d:%@|N%d:%d:%s:%s|P%d:%d:%@:%@",
++    return [NSString stringWithFormat:@"U%d|ND%d|C%d:%@|M%d:%@|N%d:%d:%s:%s|P%d:%d:%@:%@",
++            updateAvailable,
+             prefs.flags[ErhaiFlagBarNetDualStacked],
+             showCpu, showCpu && cpu.valid ? ErhaiPercent(cpu.totalPercent) : @"",
+             showMem, showMem && mem.valid ? ErhaiPercent(mem.usedPercent) : @"",
+@@ -164,20 +169,32 @@ static CGImageRef _Nullable createOffscreenBarImage(
+                                          memory:(ErhaiMemSample)mem
+                                         network:(ErhaiNetSample)net
+                                           power:(ErhaiPowerSample)power
++                                updateAvailable:(BOOL)updateAvailable
+                                      appearance:(nullable NSAppearance *)appearance
+                                           scale:(CGFloat)scale
+                                        outWidth:(CGFloat *)outWidth {
+     BOOL showCpu = prefs.flags[ErhaiFlagBarCpu], showMem = prefs.flags[ErhaiFlagBarMemory];
+     BOOL showNet = prefs.flags[ErhaiFlagBarNetwork], dual = prefs.flags[ErhaiFlagBarNetDualStacked];
+     BOOL showPowerNow = showsPower(prefs, power);
++    // Before the rest: the menu bar holds its items by their right end, so nothing else moves.
++    NSImage *updateIcon = updateAvailable ? _updateIcon : nil;
++    CGFloat markW = updateIcon ? ceil(updateIcon.size.width) + kUpdateGapX : 0.0;
++    void (^drawMark)(CGContextRef) = ^(CGContextRef cgCtx) {
++        if (!updateIcon) return;
++        NSSize size = updateIcon.size;
++        drawTintedIcon(cgCtx, updateIcon, CGRectMake(kOuterMarginX, (kBarHeight - size.height) * 0.5, size.width, size.height),
++                       [NSColor systemGreenColor].CGColor);
++    };
+     if (!showCpu && !showMem && !showNet && !showPowerNow) {
+         NSImage *icon = _gaugeIcon;
+         NSSize isz = icon.size;
+-        CGFloat totalWidth = ceil(isz.width) + 2.0 * kOuterMarginX;
++        CGFloat iconWidth = ceil(isz.width) + 2.0 * kOuterMarginX;
++        CGFloat totalWidth = markW + iconWidth;
+         if (outWidth) *outWidth = totalWidth;
+         return createOffscreenBarImage(totalWidth, kBarHeight, scale, appearance,
+                                        ^(CGContextRef cgCtx, NSColor *fgColor) {
+-            CGRect r = CGRectMake((totalWidth - isz.width) * 0.5, (kBarHeight - isz.height) * 0.5, isz.width, isz.height);
++            drawMark(cgCtx);
++            CGRect r = CGRectMake(markW + (iconWidth - isz.width) * 0.5, (kBarHeight - isz.height) * 0.5, isz.width, isz.height);
+             drawTintedIcon(cgCtx, icon, r, fgColor.CGColor);
+         });
+     }
+@@ -227,7 +244,7 @@ static CGImageRef _Nullable createOffscreenBarImage(
+         if (inStr) pwrSlotW = MAX(pwrSlotW, ceil([inStr sizeWithAttributes:rowAttrs].width));
+     }
+ 
+-    CGFloat totalX = kOuterMarginX;
++    CGFloat totalX = kOuterMarginX + markW;
+     unsigned cols = 0;
+     if (showCpu)      { totalX += cpuSlotW; ++cols; }
+     if (showMem)      { if (cols++) totalX += kItemGapX; totalX += memSlotW; }
+@@ -256,7 +273,8 @@ static CGImageRef _Nullable createOffscreenBarImage(
+             NSForegroundColorAttributeName: [fgColor colorWithAlphaComponent:CGColorGetAlpha(fgCG) * 0.65],
+         };
+ 
+-        CGFloat x = kOuterMarginX;
++        drawMark(cgCtx);
++        CGFloat x = kOuterMarginX + markW;
+         unsigned drawn = 0;
+ 
+         void (^drawIconText)(CGFloat, NSImage *, CGFloat, CGFloat, NSString *, CGFloat) =
+diff --git a/src/UpdateChecker.h b/src/UpdateChecker.h
+index f07997b..c0494b9 100644
+--- a/src/UpdateChecker.h
++++ b/src/UpdateChecker.h
+@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, ErhaiUpdateState) {
+                              title:(NSString *)title
+                               hint:(NSString *)hint
+                         upgradeURL:(nullable NSURL *)upgradeURL;
++// Checks unless this run has an answer of the last 24 hours: what an earlier run found is not kept.
+ - (void)checkIfDue;
+ - (void)checkNow;
+ - (void)showChangelogPanel;
+diff --git a/src/UpdateChecker.m b/src/UpdateChecker.m
+index 6d64d1a..9257942 100644
+--- a/src/UpdateChecker.m
++++ b/src/UpdateChecker.m
+@@ -190,7 +190,7 @@ static NSAttributedString *renderMarkdownDocument(NSString *markdown) {
+     if (_state == ErhaiUpdateStateChecking) return;
+     double last = [[NSUserDefaults standardUserDefaults] doubleForKey:_lastCheckKey];
+     double now = [[NSDate date] timeIntervalSince1970];
+-    if (last > 0 && (now - last) < kAutoCheckIntervalSec) return;
++    if (_hasFetched && last > 0 && (now - last) < kAutoCheckIntervalSec) return;
+     [self checkNow];
+ }
+ 
+diff --git a/src/main.m b/src/main.m
+index 505a6ca..eb3426f 100644
+--- a/src/main.m
++++ b/src/main.m
+@@ -80,6 +80,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     unsigned _launchOpenStepsLeft;
+     NSTimer *_idleTimer;
+     double _idleTimerInterval;
++    NSTimer *_updateTimer;
+     NSTimer *_popoverTimer;
+     CFRunLoopSourceRef _limitedPowerSource;
+ 
+@@ -406,7 +407,10 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     if (!btn || !_barContentLayer) return;
+ 
+     ErhaiPrefs prefs = _store.prefs;
+-    NSString *sig = [_barRenderer signatureForPrefs:prefs cpu:_cpu memory:_mem network:_net power:_power];
++    // Stays through a check and one that failed.
++    BOOL newer = _platformUpdater.latestAvailableVersion.length > 0 || _toolUpdater.latestAvailableVersion.length > 0;
++    NSString *sig = [_barRenderer signatureForPrefs:prefs cpu:_cpu memory:_mem network:_net power:_power
++                                    updateAvailable:newer];
+     NSAppearance *appearance = btn.effectiveAppearance ?: [NSAppearance currentDrawingAppearance];
+     NSAppearanceName appearanceName = appearance.name ?: @"";
+     CGFloat scale = btn.window.backingScaleFactor;
+@@ -426,6 +430,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+                                                        memory:_mem
+                                                       network:_net
+                                                         power:_power
++                                              updateAvailable:newer
+                                                    appearance:appearance
+                                                         scale:scale
+                                                      outWidth:&newWidth];
+@@ -505,6 +510,12 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+         _toolUpdateMenuItem.title = [NSString stringWithFormat:L(@"update.to"), _toolUpdater.latestAvailableVersion];
+     }
+     [_popoverController setToolUpdateAvailable:toolUpdate];
++    if (![self isSuspended]) [self updateStatusBarImage];
++}
++
++- (void)checkForUpdates {
++    [_toolUpdater checkIfDue];
++    [_platformUpdater checkIfDue];
+ }
+ 
+ #pragma mark - Timers, Power Sources, and Zero-Wakeup Sleep Lifecycle
+@@ -536,6 +547,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     _idleTimerInterval = 0.0;
+     [_popoverTimer invalidate];
+     _popoverTimer = nil;
++    [_updateTimer invalidate];
++    _updateTimer = nil;
+     [self detachLimitedPowerSource];
+ }
+ 
+@@ -550,6 +563,19 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ 
+     [self attachLimitedPowerSource];
+ 
++    // The mark in the menu bar has to come without anyone opening the panel. The first look waits for the network after a
++    // login or a sleep; one that fails is made again at the next turn.
++    if (!_updateTimer && (_platformUpdater || _toolUpdater)) {
++        _updateTimer = [[NSTimer alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:60.0]
++                                                interval:900.0
++                                                  target:self
++                                                selector:@selector(checkForUpdates)
++                                                userInfo:nil
++                                                 repeats:YES];
++        _updateTimer.tolerance = 60.0;
++        [[NSRunLoop mainRunLoop] addTimer:_updateTimer forMode:NSDefaultRunLoopMode];
++    }
++
+     if (_popoverOpen) {
+         [_idleTimer invalidate];
+         _idleTimer = nil;
+@@ -761,8 +787,7 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     [self refreshPopoverBootSwitch];
+     [self refreshUpdateState];
+     [self updateActiveSubscriptions];
+-    [_toolUpdater checkIfDue];
+-    [_platformUpdater checkIfDue];
++    [self checkForUpdates];
+ }
+ 
+ - (void)popoverDidClose:(NSNotification *)notification {
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index 0e0097f..469beb0 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
++#import "MenuBarRenderer.h"
+ #import "StatusPopoverView.h"
+ #import "StatusFormat.h"
+ #include <assert.h>
+@@ -371,6 +372,50 @@ static void testClose(ErhaiProfile *profile) {
+     assert(popover.closed == 2);
+ }
+ 
++// How many pixels of the menu bar's image are green, and its width in points.
++static unsigned greenPixels(ErhaiMenuBarRenderer *renderer, ErhaiPrefs prefs, BOOL newer, CGFloat *width) {
++    ErhaiCpuSample cpu = { .valid = YES, .totalPercent = 23 };
++    ErhaiMemSample mem = { .valid = YES, .usedPercent = 61 };
++    ErhaiNetSample net = { .valid = YES };
++    ErhaiPowerSample power = { .valid = YES, .online = YES, .inputW = 20, .loadW = 8 };
++    CGImageRef image = [renderer createBarCGImageForPrefs:prefs cpu:cpu memory:mem network:net power:power
++                                          updateAvailable:newer appearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]
++                                                    scale:2.0 outWidth:width];
++    assert(image && CGImageGetWidth(image) == (size_t)llround(*width * 2.0));
++    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
++    CGImageRelease(image);
++    const char *folder = getenv("BAR_PNG");
++    if (folder) {
++        NSString *name = [NSString stringWithFormat:@"%s/bar-%d-%d.png", folder, prefs.flags[ErhaiFlagBarCpu], newer];
++        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:name atomically:YES];
++    }
++    unsigned green = 0;
++    for (NSInteger y = 0; y < rep.pixelsHigh; ++y) {
++        for (NSInteger x = 0; x < rep.pixelsWide; ++x) {
++            NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
++            green += c.alphaComponent > 0.5 && c.greenComponent > c.redComponent + 0.2 && c.greenComponent > c.blueComponent + 0.2;
++        }
++    }
++    return green;
++}
++
++// The menu bar's item has a green mark while there is a newer version, wider by the mark alone, and none otherwise.
++static void testUpdateMark(void) {
++    ErhaiMenuBarRenderer *renderer = [[ErhaiMenuBarRenderer alloc] init];
++    ErhaiPrefs all = {0}, none = {0};
++    all.flags[ErhaiFlagBarCpu] = all.flags[ErhaiFlagBarMemory] = all.flags[ErhaiFlagBarPower] = YES;
++    CGFloat plain = 0, marked = 0, icon = 0, markedIcon = 0;
++    assert(greenPixels(renderer, all, NO, &plain) == 0 && greenPixels(renderer, none, NO, &icon) == 0);
++    assert(greenPixels(renderer, all, YES, &marked) > 50 && greenPixels(renderer, none, YES, &markedIcon) > 50);
++    assert(marked > plain && marked - plain == markedIcon - icon);
++    ErhaiCpuSample cpu = {0};
++    ErhaiMemSample mem = {0};
++    ErhaiNetSample net = {0};
++    ErhaiPowerSample power = {0};
++    assert(![[renderer signatureForPrefs:all cpu:cpu memory:mem network:net power:power updateAvailable:NO]
++        isEqual:[renderer signatureForPrefs:all cpu:cpu memory:mem network:net power:power updateAvailable:YES]]);
++}
++
+ int main(void) {
+     @autoreleasepool {
+         [NSApplication sharedApplication];
+@@ -428,6 +473,7 @@ int main(void) {
+         testLevels(profile);
+         testMaxHeightAndScroll(profile);
+         testClose(profile);
++        testUpdateMark();
+     }
+     return 0;
+ }
+diff --git a/tests/run b/tests/run
+index f1a8da9..4293220 100755
+--- a/tests/run
++++ b/tests/run
+@@ -16,7 +16,7 @@ done
+ 
+ python3 "$root/tests/localization_test.py"
+ 
+-"${c[@]}" -fobjc-arc "$root/tests/popover_test.m" "$root"/src/{StatusPopoverView,Controls,Prefs,Profile,Registry,SystemMetrics}.m \
++"${c[@]}" -fobjc-arc "$root/tests/popover_test.m" "$root"/src/{MenuBarRenderer,StatusPopoverView,Controls,Prefs,Profile,Registry,SystemMetrics}.m \
+     -framework AppKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework IOKit \
+     -framework ApplicationServices -framework SystemConfiguration -o "$out/popover_test"
+ cp -R "$root"/resources/*.lproj "$out/"

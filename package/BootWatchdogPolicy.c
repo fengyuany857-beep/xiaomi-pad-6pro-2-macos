@@ -76,6 +76,7 @@ static const char lite_jobs[] __attribute__((section("__DATA_CONST,__const"))) =
 // vmm-hide names the processes that read kern.hv_vmm_present as 0 (UniXNU's macos-vmm-present-proc-filter patch; AMFI and every
 // other reader still see /defaults/vmm-present): the Apple ID, push/IDS/iMessage, AirPlay and Continuity daemons then take the
 // physical-Mac FairPlayIOKit, Anisette, APNS, IDS and network-profile monitoring paths. A kernel without the patch ignores it.
+// AppleIDSettings, the sign-in page of System Settings, identifies the machine to the Apple Account itself and belongs to the same group.
 // ControlCenter hosts the AirPlay receiver: -[APRKStreamRenderingManager isAirPlayReceiverSupported] returns
 // IsAppleInternalBuild() when APSIsVirtualMachine() reads kern.hv_vmm_present as 1, so the receiver never binds port 7000
 // or advertises _airplay._tcp/_raop._tcp. wifip2pd checks kern.hv_vmm_present directly and rejects all XPC clients
@@ -95,7 +96,7 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchd
 #endif
     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040"
 #if XNU_TARGET_OS_OSX
-    " boot-screen=1 timebase-hz=24000000 timebase-user=1 cs-lazy=1 keyboard-lone=1 armcpu-edge=1 boot-payload-release=1 thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 acm_fastsim=1 exec-env=iconservicesagent:CI_ENABLE_MPS=0 vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,ControlCenter,wifip2pd,Weather,WeatherWidget"
+    " boot-screen=1 timebase-hz=24000000 timebase-user=1 cs-lazy=1 keyboard-lone=1 armcpu-edge=1 boot-payload-release=1 thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 acm_fastsim=1 exec-env=iconservicesagent:CI_ENABLE_MPS=0 vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,ControlCenter,wifip2pd,Weather,WeatherWidget,AppleIDSettings"
     " gpu-owned-coherent=1 gpu-bundle-system=1 offline-legacy-cpu-present=1 platform-sleep=1 gop-timed-present=1 kernel_stack_pages=2 awdl=1"
 #endif
     ;

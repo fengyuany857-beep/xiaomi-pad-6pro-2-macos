@@ -75,13 +75,21 @@ archive = {'Label': 'org.unixnu.liuqin.bootlog', 'RunAtLoad': True, 'ProcessType
 quiet = {'Label': 'org.unixnu.disabled-jobs', 'ProgramArguments': ['/bin/launchctl', 'disable', 'system/com.apple.prngseedd'],
          'RunAtLoad': True, 'UserName': 'root'}
 (out / 'daemons/LaunchDaemons/org.unixnu.disabled-jobs.plist').write_bytes(plistlib.dumps(quiet))
-# With pairing codes on, macOS 27 lists a device of the same Apple Account in AirDrop only through Apple's registration of devices. Off,
-# unless the owner has set it: from yzddmr6/onepluspad-2pro-macos (image/project-links.sh).
-codes = '/Library/Preferences/com.apple.Sharing PINPairingAirDrop'
-airdrop = {'Label': 'org.unixnu.airdrop-codes', 'ProgramArguments': [
-               '/bin/sh', '-c', f'/usr/bin/defaults read {codes} >/dev/null 2>&1 || /usr/bin/defaults write {codes} -bool false'],
+# Settings for everybody on the tablet. Written once: one that the owner has changed stays, and a user's own goes before it.
+def setting(label, domain, key, value):
+    place = f'/Library/Preferences/{domain} {key}'
+    job = {'Label': label, 'ProgramArguments': [
+               '/bin/sh', '-c', f'/usr/bin/defaults read {place} >/dev/null 2>&1 || /usr/bin/defaults write {place} -bool {value}'],
            'RunAtLoad': True, 'UserName': 'root'}
-(out / 'daemons/LaunchDaemons/org.unixnu.airdrop-codes.plist').write_bytes(plistlib.dumps(airdrop))
+    (out / f'daemons/LaunchDaemons/{label}.plist').write_bytes(plistlib.dumps(job))
+
+
+# With pairing codes on, macOS 27 lists a device of the same Apple Account in AirDrop only through Apple's registration of devices. Off:
+# from yzddmr6/onepluspad-2pro-macos (image/project-links.sh).
+setting('org.unixnu.airdrop-codes', 'com.apple.Sharing', 'PINPairingAirDrop', 'false')
+# A restart ends the Finder without its quitting, so AppKit keeps the state of its windows and opens them again at the next login, whatever
+# loginwindow is told about reopening applications. The owner wants the desktop alone.
+setting('org.unixnu.finder-windows', 'com.apple.finder', 'ApplePersistenceIgnoreState', 'true')
 liuqin_osk.stage(out, out / 'bin', out / 'daemons', args.page_size)
 status = os.environ.get('LIUQIN_STATUS_APP')
 if status:

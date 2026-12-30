@@ -20,12 +20,12 @@ import payload
 import start_image
 
 KERNEL = 'EFI/UniXNU/Payloads/kernel.macho'
-DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout', 'offline-legacy-unit-scale', 'charge-auth', 'fb-gpu')
-VERSION = '0.1.14'
+DISPLAY_OPTIONS = ('vsync', 'vsync-fixed', 'dpu-scanout', 'offline-legacy-unit-scale', 'charge-auth', 'fb-gpu', 'mem-speed')
+VERSION = '0.1.15'
 SOURCES = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
 }
 MEMBERS = {'ShengBattmgr': 'ShengBattmgr.o', 'ShengChargeAuth': 'ShengChargeAuth.o', 'ShengBattery': 'ShengBattery.late.o'}
 
@@ -122,10 +122,10 @@ def check_volume(image, revisions, expected_display):
             driver = zlib.decompress(addon[at:at + compressed])
             markers = (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'trimmed_px=',
                        b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120',
-                       b'liuqin-pass task_us=', b'org.unixnu.liuqin.metal',
+                       b'liuqin-pass task_us=', b'links=%{public}s', b'org.unixnu.liuqin.metal',
                        b'liuqin-pipeline', b'liuqin-metal-sync', b'future=')
             require(len(driver) == size and all(marker in driver for marker in markers),
-                    '启动负载缺少 0.1.14 图形驱动标记')
+                    '启动负载缺少 0.1.15 图形驱动标记')
             verified['TurnipMetal'] = digest(driver)
         at += (compressed + 7) & ~7
         require(at <= end == len(addon), '附加包成员超出范围')

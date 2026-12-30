@@ -8,10 +8,12 @@ is not a buffer is listed below with what it is.
 from pathlib import Path
 import re
 import sys
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-MAP = ROOT / 'firmware/Platforms/Xiaomi/liuqinPkg/Library/MemoryMapLib/MemoryMapLib.c'
+sys.path.insert(0, str(ROOT / 'scripts'))
+import liuqin_variant  # noqa: E402
+RAM = liuqin_variant.ram()
+MAP = liuqin_variant.memory_map_path(ROOT, RAM)
 SOURCES = ('package', 'drivers', 'hal')
 NOT_BUFFERS = {
     ('drivers/ShengUfs/NativeUfs.cpp', 0x9c900000): 'a translation that is only checked, and only with wifi=2',
@@ -27,7 +29,7 @@ def handed_out():
     """Ranges below 4 GiB that the kernel takes, and the reserved ones."""
     free = [(int(m[1], 16), int(m[2], 16)) for m in
             re.finditer(r'\{"[^"]+"\s*,\s*(0x[0-9a-fA-F]+),\s*(0x[0-9a-fA-F]+),\s*AddMem,[^}]*\b(?:Conv|BsData)\b', MAP.read_text())]
-    board = tomllib.loads((ROOT / 'board.toml').read_text())
+    board = liuqin_variant.board_for(ROOT, RAM)
 
     def find(node):
         if isinstance(node, dict):
@@ -48,6 +50,9 @@ def handed_out():
 
 def main():
     ranges, errors, used = handed_out(), [], set()
+    if not ranges and RAM == '8':      # its memory map keeps all of the low bank
+        print('no memory below 4 GiB is handed out')
+        return
     if not ranges:
         sys.exit('no memory below 4 GiB is handed out: the memory map or board.toml was not understood')
     for folder in SOURCES:

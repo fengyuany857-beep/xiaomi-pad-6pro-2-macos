@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // The parts of a macOS crash report (.ips: one line of JSON, then the report as JSON) that say why a process ended: the report's own
 // first line, the exception and termination records, the message the process left ("asi") and the call stacks. No kernel calls:
-// scripts/check-crash-report-log.py compiles it on a host.
+// scripts/check-crash-report-log.py compiles it on a host. Of a resource report (.diag, plain text: a program that used too much of the
+// processors, or hung) the lines that say what happened and the heaviest stack.
 #ifndef LIUQIN_CRASH_REPORT_TEXT_H
 #define LIUQIN_CRASH_REPORT_TEXT_H
 #include <stddef.h>
@@ -58,5 +59,21 @@ static inline void crash_report_excerpt(const char *text, size_t length, CrashRe
         const size_t n = crash_report_find(text, length, at, "}]") - at;
         crash_report_emit(text, length, at, n < 3600 ? n : 3600, "thread", line, context);
     }
+}
+
+static inline void resource_report_excerpt(const char *text, size_t length, CrashReportLine line, void *context)
+{
+    static const char *const facts[] = {"\nCommand:", "\nEvent:", "\nCPU:", "\nDuration:"};
+    for (size_t i = 0; i < sizeof facts / sizeof facts[0]; ++i) {
+        const size_t at = crash_report_find(text, length, 0, facts[i]);
+        if (at == length) continue;
+        const size_t n = crash_report_find(text, length, at + 1, "\n") - at;
+        crash_report_emit(text, length, at, n < 300 ? n : 300, "report", line, context);
+    }
+    // Up to the next empty line; a deep stack ends with the frames that say what the program does.
+    size_t at = crash_report_find(text, length, 0, "Heaviest stack");
+    if (at == length) return;
+    const size_t end = crash_report_find(text, length, at, "\n\n");
+    crash_report_emit(text, length, at, end - at < 9000 ? end - at : 9000, "stack", line, context);
 }
 #endif

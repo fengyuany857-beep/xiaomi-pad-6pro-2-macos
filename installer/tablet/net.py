@@ -10,6 +10,7 @@ import socket
 import subprocess
 import time
 import urllib.request
+from collections import deque
 from pathlib import Path
 
 PROBE = 'http://captive.apple.com/hotspot-detect.html'
@@ -52,7 +53,7 @@ def address(name):
 
 class Wifi:
     def __init__(self):
-        self.name = interface()
+        self.name, self.events = interface(), deque()
         if not (CONTROL / self.name).exists():
             CONFIG.write_text(f'ctrl_interface={CONTROL}\nupdate_config=0\n')
             address(self.name)
@@ -74,8 +75,11 @@ class Wifi:
             reply = self.socket.recv(65536).decode(errors='replace')
             if not reply.startswith('<'):
                 return reply.strip()
+            self.events.append(reply)      # it came between the question and its answer: event() is told of it
 
     def event(self, seconds):
+        if self.events:
+            return self.events.popleft().split('>', 1)[1]
         self.socket.settimeout(seconds)
         try:
             while True:
@@ -108,6 +112,8 @@ class Wifi:
 
     def scan(self):
         """[{name, bars 0-4, secure}], the strongest first."""
+        self.request('PING')
+        self.events.clear()      # an older scan's
         if self.request('SCAN') not in ('OK', 'FAIL-BUSY'):
             raise Failed('scan')
         end = time.monotonic() + 15
@@ -133,6 +139,7 @@ class Wifi:
         for key, value in settings:
             if self.request(f'SET_NETWORK {network} {key} {value}') != 'OK':
                 raise Failed('password')
+        self.events.clear()      # what became of the network before this one
         self.request(f'SELECT_NETWORK {network}')
         end = time.monotonic() + 30
         while self.status().get('wpa_state') != 'COMPLETED':

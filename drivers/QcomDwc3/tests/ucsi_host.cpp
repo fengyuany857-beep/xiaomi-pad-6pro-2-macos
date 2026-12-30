@@ -19,6 +19,8 @@ struct Ppm {
     bool enabled = false;
     bool rejectRole = false;
     bool busyOnce = false;
+    int busyRole = 0;           // how many reads say BUSY before the swap is done; -1 for good
+    uint16_t error = 0;
     bool strictAckViolation = false;
     bool ccPending = false;
     uint32_t pending = 0;
@@ -75,15 +77,26 @@ struct Ppm {
             cci = kUcsiCciCommandComplete;
             ucsi_put32(msg_in, status);
             ccPending = true;
-        } else if (c == kUcsiDataHost) {
-            cci = rejectRole ? kUcsiCciError : kUcsiCciCommandComplete;
-            if (!rejectRole) status = (status & ~(7u << 29)) | ((uint32_t)kUcsiPartnerUfp << 29);
+        } else if (cmd == 0x13) {
+            cci = kUcsiCciCommandComplete;
+            msg_in[0] = (uint8_t)error; msg_in[1] = (uint8_t)(error >> 8);
             ccPending = true;
+        } else if (c == kUcsiDataHost) {
+            if (busyRole) {cci = kUcsiCciBusy; return;}
+            finishRole();
         }
         cci |= pending;
     }
 
+    void finishRole() {
+        cci = rejectRole ? kUcsiCciCommandComplete | kUcsiCciError : kUcsiCciCommandComplete;
+        if (rejectRole) error = 1u << 9;
+        else status = (status & ~(7u << 29)) | ((uint32_t)kUcsiPartnerUfp << 29);
+        ccPending = true;
+    }
+
     uint32_t readAnswer(uint8_t *m) {
+        if ((cci & kUcsiCciBusy) && last == kUcsiDataHost && busyRole > 0 && !--busyRole) finishRole();
         memset(m, 0, 16 + buffer);
         ucsi_put32(m, QCOM_UCSI_OWNER);
         ucsi_put32(m + 4, 1);
@@ -97,7 +110,7 @@ struct Ppm {
 
 static void run(QcomUcsi &u, Ppm &p, uint32_t n, uint8_t *out) {
     uint8_t in[QCOM_UCSI_MAX_MESSAGE];
-    for (unsigned guard = 0; n && guard < 300; ++guard) {
+    for (unsigned guard = 0; (n || (n = ucsi_tick(&u, out))) && guard < 2000; ++guard) {
         if (ucsi_get32(out + 8) == kUcsiOpWrite) {
             uint64_t c = ucsi_get32(out + 12 + kUcsiOffControl) |
                          ((uint64_t)ucsi_get32(out + 12 + kUcsiOffControl + 4) << 32);
@@ -235,7 +248,7 @@ int main() {
         Ppm p;
         p.buffer = 48;
         p.rejectRole = (reject != 0);
-        p.status = (1u << 19) | (3u << 16) | (1u << 21) | ((uint32_t)kUcsiPartnerDfp << 29);
+        p.status = (1u << 19) | (3u << 16) | ((uint32_t)kUcsiPartnerDfp << 29);
         QcomUcsi u;
         uint8_t out[QCOM_UCSI_MAX_MESSAGE];
         run(u, p, ucsi_start(&u, out), out);
@@ -246,6 +259,67 @@ int main() {
         assert(u.state == kUcsiReady);
         assert(ucsi_data_host(&u) == (reject ? -95 : 1));
         assert(ucsi_request_data_host(&u, out) == 0);
+        assert(u.role_why == (reject ? 1u << 9 : 0u) && u.role_asked == 1);
+        if (!reject) continue;
+        p.rejectRole = false;       // another try: the refusal is forgotten and the swap asked for anew
+        ucsi_data_host_again(&u);
+        assert(ucsi_data_host(&u) == 0 && (n = ucsi_request_data_host(&u, out)) > 0);
+        run(u, p, n, out);
+        assert(ucsi_data_host(&u) == 1 && u.role_asked == 2 && u.role_why == 0);
+    }
+
+    // 5b. BUSY during SET_UOR is waited out: a swap is an exchange with the other side. One that never ends is cancelled, the port goes on.
+    for (int busy : {2, 40, -1}) {
+        Ppm p;
+        p.busyRole = busy;
+        p.status = (1u << 19) | (3u << 16) | ((uint32_t)kUcsiPartnerDfp << 29);
+        QcomUcsi u;
+        uint8_t out[QCOM_UCSI_MAX_MESSAGE];
+        run(u, p, ucsi_start(&u, out), out);
+        run(u, p, ucsi_request_data_host(&u, out), out);
+        bool cancelled = false;
+        for (uint64_t c : p.log) if (c == kUcsiCancel) cancelled = true;
+        assert(u.state == kUcsiReady && cancelled == (busy < 0) && u.role_busy >= 1);
+        assert(ucsi_data_host(&u) == (busy < 0 ? -95 : 1) && u.role_why == (busy < 0 ? 1u << 31 : 0u));
+        assert(u.role_busy <= kUcsiPollsPerCommand + 1);
+    }
+
+    // 5c. The first status came before the PD contract: it is read again, then the role is asked for.
+    {
+        Ppm p;
+        p.status = (1u << 19) | (1u << 16) | ((uint32_t)kUcsiPartnerDfp << 29);
+        QcomUcsi u;
+        uint8_t out[QCOM_UCSI_MAX_MESSAGE];
+        run(u, p, ucsi_start(&u, out), out);
+        const uint32_t connection = u.connection_generation;
+        run(u, p, ucsi_request_data_host(&u, out), out);
+        assert(u.state == kUcsiReady && !u.role_asked && ucsi_data_host(&u) == 0);
+        p.status = (1u << 19) | (3u << 16) | ((uint32_t)kUcsiPartnerDfp << 29);
+        run(u, p, ucsi_request_data_host(&u, out), out);
+        assert(!u.role_asked && u.power_op_mode == kUcsiPwrOpModePd);
+        run(u, p, ucsi_request_data_host(&u, out), out);
+        assert(u.role_asked == 1 && ucsi_data_host(&u) == 1 && u.connection_generation == connection);
+    }
+
+    // 5d. A computer that charges by PD keeps its data role, at every try; the next connection, a charger, gives it up.
+    {
+        Ppm p;
+        p.status = (1u << 19) | (3u << 16) | (1u << 21) | ((uint32_t)kUcsiPartnerDfp << 29);
+        QcomUcsi u;
+        uint8_t out[QCOM_UCSI_MAX_MESSAGE], ind[12];
+        run(u, p, ucsi_start(&u, out), out);
+        for (int i = 0; i < 3; ++i) {
+            ucsi_data_host_again(&u);
+            assert(ucsi_data_host(&u) == 0 && ucsi_request_data_host(&u, out) == 0 && ucsi_data_host(&u) == -95);
+        }
+        assert(!u.role_asked && u.role_why == 1u << 29 && u.partner == kUcsiPartnerDfp);
+        ucsi_put32(ind, QCOM_UCSI_OWNER); ucsi_put32(ind + 4, 2); ucsi_put32(ind + 8, kUcsiOpNotify);
+        for (uint32_t status : {0u, (1u << 19) | (3u << 16) | ((uint32_t)kUcsiPartnerDfp << 29)}) {
+            p.status = status | 1u << 14; p.pending = 1u << 1;
+            run(u, p, ucsi_receive(&u, ind, 12, out), out);
+        }
+        run(u, p, ucsi_request_data_host(&u, out), out);
+        assert(u.role_asked == 1 && ucsi_data_host(&u) == 1 && u.role_why == 0);
     }
 
     // 6. Supported notification mask matches SharkyWoA bm_ucsi_supported_ntfy() bit-for-bit.

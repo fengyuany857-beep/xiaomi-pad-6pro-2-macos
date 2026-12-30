@@ -172,6 +172,19 @@ def write_account(maker, image, raw, scratch):
             maker.add_home(system_point / maker.TEMPLATE, point, 'admin')
             maker.subprocess.run = real
             maker.add_auto_login(point, 'admin', 'admin')
+            # OnePlus-style defaults for a preconfigured account: Chinese language/region/time zone.
+            languages, locale = ['zh-Hans-CN', 'en-CN'], 'zh_CN'
+            for relative in ('Library/Preferences/.GlobalPreferences.plist',
+                             'Users/admin/Library/Preferences/.GlobalPreferences.plist'):
+                path = point / relative
+                values = plistlib.loads(path.read_bytes()) if path.is_file() else {}
+                values.update(AppleLanguages=languages, AppleLocale=locale)
+                maker.write_root(path, plistlib.dumps(values, fmt=plistlib.FMT_BINARY), 0o644)
+            localtime = point / 'private/etc/localtime'
+            if localtime.is_symlink() or localtime.exists():
+                localtime.unlink()
+            localtime.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink('/var/db/timezone/zoneinfo/Asia/Shanghai', localtime)
             maker.remove_volume_logs(point)
             owners = {}
             for path in walk(point):

@@ -1,0 +1,45 @@
+--- a/spaceman.c
++++ b/spaceman.c
+@@ -605,10 +605,21 @@
+ 	u64 oldest = le64_to_cpu(fq->sfq_oldest_xid);
+ 	int err;
+ 
+-	fq_root = apfs_read_node(sb, le64_to_cpu(fq->sfq_tree_oid),
+-				 APFS_OBJ_EPHEMERAL, true /* write */);
++	u64 tree_oid = le64_to_cpu(fq->sfq_tree_oid);
++
++	if (!tree_oid) {
++		/* A fresh macOS APFS container may have no tree for an empty queue yet. */
++		if (fq->sfq_count || fq->sfq_oldest_xid) {
++			apfs_err(sb, "free queue %u has no root for %llu records", qid, (unsigned long long)le64_to_cpu(fq->sfq_count));
++			return -EFSCORRUPTED;
++		}
++		if (qid == APFS_SFQ_MAIN)
++			sm->sm_main_fq_nodes = 0;
++		return 0;
++	}
++	fq_root = apfs_read_node(sb, tree_oid, APFS_OBJ_EPHEMERAL, true /* write */);
+ 	if (IS_ERR(fq_root)) {
+-		apfs_err(sb, "failed to read fq root 0x%llx", le64_to_cpu(fq->sfq_tree_oid));
++		apfs_err(sb, "failed to read fq root 0x%llx", tree_oid);
+ 		return PTR_ERR(fq_root);
+ 	}
+ 
+@@ -1019,6 +1030,8 @@
+ 	unsigned int qid;
+ 	int err;
+ 
++	if (apfs_block_in_ip(APFS_SM(sb), bno) && !APFS_SM(sb)->sm_raw->sm_fq[APFS_SFQ_IP].sfq_tree_oid)
++		return 0;	/* no IP free queue tree in this container: leak it */
+ 	err = apfs_free_queue_try_insert(sb, bno, count);
+ 	if (err == -ENOSPC) {
+ 		qid = apfs_block_in_ip(APFS_SM(sb), bno) ? APFS_SFQ_IP : APFS_SFQ_MAIN;
+@@ -1047,6 +1060,8 @@
+ 	struct apfs_spaceman *sm = APFS_SM(sb);
+ 	int err;
+ 
++	if (apfs_block_in_ip(sm, bno) && !sm->sm_raw->sm_fq[APFS_SFQ_IP].sfq_tree_oid)
++		return 0;	/* no IP free queue tree in this container: leak it */
+ 	if (sm->sm_free_cache_base == 0) {
+ 		/* Nothing yet cached */
+ 		sm->sm_free_cache_base = bno;

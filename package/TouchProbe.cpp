@@ -947,18 +947,48 @@ static void touchThread(void *, wait_result_t) {
         constexpr size_t kCoordPacketLen = 65;
         uint8_t pkt[kCoordPacketLen] = {};
         struct touch_reload reload = {};
-        const auto loadAgain = [&](touch_reload_reason why) {
+        const auto firmwareAlive = [&]() {
+            // NT36532 event buffer: reset-state byte at +0x60 (0xa0..0xaf while running) and firmware
+            // info at +0x78 (the version byte and its complement sum to 0xff).
+            uint8_t state[5] = {}, info[38] = {};
+            if (nvt_read(&s->chip, s->chip.map->event_buf + 0x60, state, sizeof state)) return false;
+            if (state[0] < 0xa0 || state[0] > 0xaf) return false;
+            if (nvt_read(&s->chip, s->chip.map->event_buf + 0x78, info, sizeof info)) return false;
+            return (uint8_t)(info[0] + info[1]) == 0xff;
+        };
+        const auto loadAgain = [&](touch_reload_reason why) -> bool {
             static const char *const names[] = {"", "the cover was opened", "it was reset", "its watchdog ran out", "frames without a finger"};
             const nvt_contact none[1] = {};
             if (prevCount) publish(0, none);
             native_touch_contacts = prevCount = 0;
+            const bool lidOpen = why == TouchReloadLid;
+            const uint64_t from = touchTicks();
+            // Closing and opening the cover does not necessarily reset the TDDI. If its firmware is
+            // still answering, keep it: blindly downloading again can time out and leave touch dead.
+            if (lidOpen) {
+                IOSleep(250);
+                if (firmwareAlive()) {
+                    native_touch_wake_diag[why - 1] = native_touch_wake_diag[why - 1] + 1;
+                    native_touch_wake_diag[4] = 0;
+                    uint64_t ns = 0;
+                    absolutetime_to_nanoseconds(touchTicks() - from, &ns);
+                    IOLog("liuqin touch: firmware kept, %s: alive after %u ms\n", names[why], (unsigned)(ns / 1000000));
+                    return true;
+                }
+            }
             const bool sleeps = gSpiWait.armed;
             gSpiWait.armed = false;      // every transfer polled, as at the first load
-            const uint64_t from = touchTicks();
+            // Every reload starts with reset/identify: a cancelled wake or a reset TDDI can be
+            // unresponsive to a bare firmware download until the chip is put back in its bootloader.
             int rc = 0;
-            for (unsigned tries = 0; tries < 3; ++tries) {
-                if (!(rc = nvt_download_firmware(&s->chip, &fw))) break;
-                IOSleep(200);
+            for (unsigned tries = 0; ; ++tries) {
+                rc = nvt_identify(&s->chip);
+                if (!rc) rc = nvt_download_firmware(&s->chip, &fw);
+                if (!rc) break;
+                uint64_t ns = 0;
+                absolutetime_to_nanoseconds(touchTicks() - from, &ns);
+                if (ns >= 10000ull * 1000000ull || tries + 1 >= 40u) break;
+                IOSleep(tries < 20 ? 200 : 500);
             }
             gSpiWait.armed = sleeps;
             native_touch_wake_diag[why - 1] = native_touch_wake_diag[why - 1] + 1;
@@ -969,23 +999,70 @@ static void touchThread(void *, wait_result_t) {
             IOLog("liuqin touch: firmware loaded again, %s: %d after %u ms; the last frame was %02x %02x %02x %02x %02x %02x %02x %02x .. "
                   "%02x %02x %02x %02x %02x\n", names[why], rc, (unsigned)(ns / 1000000), pkt[0], pkt[1], pkt[2], pkt[3], pkt[4], pkt[5], pkt[6],
                   pkt[7], pkt[60], pkt[61], pkt[62], pkt[63], pkt[64]);
+            if (rc) {
+                IOLog("liuqin touch: reload failure detail, %s: try=%u stage=%u rc=%d polls=%u wait=%02x reset=%02x%02x%02x%02x%02x\n",
+                      names[why], s->chip.dl_attempt, s->chip.dl_stage, rc, s->chip.dl_polls, s->chip.dl_wait_value,
+                      s->chip.dl_reset_state[0], s->chip.dl_reset_state[1], s->chip.dl_reset_state[2],
+                      s->chip.dl_reset_state[3], s->chip.dl_reset_state[4]);
+            }
+            return rc == 0;
+        };
+        // A failed reload used to leave the thread blocked on gTouchIrqEvents forever: a dead
+        // controller cannot raise that interrupt, so cooling never got a second chance. Retry
+        // with a short backoff (1, 2, 4, 8, 16 s) until the controller answers again.
+        bool reloadRetryPending = false;
+        touch_reload_reason reloadRetryWhy = TouchReloadEmpty;
+        uint64_t reloadRetryAt = 0;
+        unsigned reloadRetryStage = 0;
+        const auto scheduleReloadRetry = [&](touch_reload_reason why) {
+            if (reloadRetryPending) {
+                if (reloadRetryStage < 5) ++reloadRetryStage;
+            } else {
+                reloadRetryPending = true;
+                reloadRetryStage = 1;
+            }
+            unsigned seconds = 1u << (reloadRetryStage - 1);
+            if (seconds > 16u) seconds = 16u;
+            uint64_t delayTicks = 0;
+            nanoseconds_to_absolutetime((uint64_t)seconds * 1000000000ull, &delayTicks);
+            reloadRetryWhy = why;
+            reloadRetryAt = touchTicks() + delayTicks;
         };
         (void)touchUs;
         (void)recordPaths;
         for (;;) {
+            if (reloadRetryPending && touchTicks() >= reloadRetryAt) {
+                const touch_reload_reason why = reloadRetryWhy;
+                reloadRetryAt = 0;
+                if (loadAgain(why)) {
+                    reloadRetryPending = false;
+                    reloadRetryStage = 0;
+                } else {
+                    scheduleReloadRetry(why);
+                }
+                continue;
+            }
             if (irqArmed) {
-                if (prevCount > 0) assert_wait_deadline((event_t)&gTouchIrqEvents, THREAD_UNINT, mach_absolute_time() + liftGuardTicks);
+                uint64_t waitDeadline = 0;
+                if (reloadRetryPending) waitDeadline = reloadRetryAt;
+                else if (prevCount > 0) waitDeadline = mach_absolute_time() + liftGuardTicks;
+                if (waitDeadline) assert_wait_deadline((event_t)&gTouchIrqEvents, THREAD_UNINT, waitDeadline);
                 else assert_wait((event_t)&gTouchIrqEvents, THREAD_UNINT);
                 if (gTouchIrqEvents != seen) clear_wait(current_thread(), THREAD_AWAKENED);
                 else thread_block(THREAD_CONTINUE_NULL);
                 seen = gTouchIrqEvents;
+                if (reloadRetryPending && touchTicks() >= reloadRetryAt) continue;
             }
             native_touch_cost[0] = native_touch_cost[0] + 1;
             native_touch_loop_step = 1;
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
             if (&native_keyboard_lid_closed) {
                 const bool closed = touch_lid_closed_word(__atomic_load_n(&native_keyboard_lid_closed, __ATOMIC_ACQUIRE));
-                if (const auto why = touch_reload_lid(&reload, closed); why != TouchKeep) {loadAgain(why); continue;}
+                if (const auto why = touch_reload_lid(&reload, closed); why != TouchKeep) {
+                    if (!loadAgain(why)) scheduleReloadRetry(why);
+                    else { reloadRetryPending = false; reloadRetryStage = 0; }
+                    continue;
+                }
             }
 #endif
             const uint64_t irq = __atomic_load_n(&lastTouchIrq, __ATOMIC_ACQUIRE);
@@ -1047,7 +1124,12 @@ static void touchThread(void *, wait_result_t) {
                 out[n].weight = 100;
                 ++n;
             }
-            if (const auto why = touch_reload_frame(&reload, pkt, n); why != TouchKeep) {++s->bad; loadAgain(why); continue;}
+            if (const auto why = touch_reload_frame(&reload, pkt, n); why != TouchKeep) {
+                ++s->bad;
+                if (!loadAgain(why)) scheduleReloadRetry(why);
+                else { reloadRetryPending = false; reloadRetryStage = 0; }
+                continue;
+            }
             native_touch_valid = native_touch_valid + 1;
             native_touch_frames = native_touch_frames + 1;
             native_touch_loop_step = 7;

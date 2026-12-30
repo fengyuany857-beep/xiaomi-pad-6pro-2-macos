@@ -58,6 +58,8 @@ extern "C" ifnet_t sheng_ethernet_ifnet(void);
 #define SHENG_WIFI_ETHERNET 0
 #endif
 extern "C" void sheng_wifi_awdl_radio_power(int on) __attribute__((weak_import));
+extern "C" void nw_wifi_rx_refused(char *out, int n);   // PongAth11k.c
+extern "C" void nw_wifi_rx_groups(char *out, int n);
 extern "C" void native_wifi_logf(int level, const char *fmt, ...);
 extern "C" int sheng_wifi_file(const char *name, const uint8_t **data, size_t *size);
 extern "C" void sheng_wifi_wake(void);   // WifiProbe.cpp: the WiFi thread sends the queued frame now
@@ -94,7 +96,7 @@ enum {
 // for the scan-done event.
 enum { kScanTypeCached = 3 };
 // events
-enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10 };
+enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10, kEvDriverAvailable = 55 };
 // results of an association, as the framework numbers them
 enum { kAssocPending = 0, kAssocOk = 1, kAssocFailed = 2, kAssocTimeout = 9, kAssocBadKey = 21 };
 
@@ -118,6 +120,18 @@ struct bssid_changed_event {
 };
 static_assert(sizeof(bssid_changed_event) == 28 && __builtin_offsetof(bssid_changed_event, reason) == 0x18,
               "26C5035r bssid changed event");
+
+// 26C5035r APPLE80211_M_DRIVER_AVAILABLE (55), the fields airportd and CoreWiFi read; flags name what else is filled in, here nothing.
+// airportd counts the driver of an interface it finds at its own start as available. One that appears later is not until this event
+// (_initInterface), and until then every automatic join ends with "driver not available": 0.2.3 attached en0 after airportd had started
+// and joined nothing by itself for the whole session.
+struct driver_available_event {
+  uint32_t version, flags, available, event_id, reason, sub_reason, minor_reason;
+  char reason_text[0xf4 - 0x1c];
+  uint32_t trap_info;
+};
+static_assert(sizeof(driver_available_event) == 0xf8 && __builtin_offsetof(driver_available_event, available) == 8 &&
+              __builtin_offsetof(driver_available_event, reason_text) == 0x1c, "26C5035r driver available event");
 
 using channel = sheng_wifi_channel;
 struct channels_list { uint32_t version, count; channel list[401]; uint32_t unused; };           // 4824 bytes
@@ -154,6 +168,7 @@ lck_grp_t *gGrp;
 lck_mtx_t *gLock;
 bool gPower = true;
 bool gLinkSuppressed;   // hide the old station snapshot while an explicit disconnect drains
+bool gSleepRadioOff;    // the radio is off for system sleep; keep the daemon's power state on and report link down at wake
 bool gKeepJoin;         // wifi-aj=2: the unattended test join owns the association; the wireless daemon's disconnects are not carried out
 bool gKeyed;   // the last join used a passphrase
 uint32_t gRxFrames, gRxErrors; int gRxLastError;
@@ -200,6 +215,13 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   msg.dv[1].data_length = static_cast<uint32_t>(length); msg.dv[1].data_ptr = const_cast<void *>(payload);
   const int error = sheng_kev_post(&msg);
   if (code != kEvScanDone || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
+}
+// The radio was switched. airportd does that once it knows the interface, so the event is not lost on it; said again it changes nothing.
+void post_power(bool on) {
+  post_event(kEvPowerChanged, nullptr, 0);
+  if (!on) return;
+  driver_available_event ev{}; ev.available = 1;
+  post_event(kEvDriverAvailable, &ev, sizeof ev);
 }
 // link state for the network configuration: the interface's flags and the stack's own link events
 void post_link(bool up) {
@@ -281,7 +303,7 @@ void on_scan_done() { __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE); gScanC
 thread_call_t gCachedScan;
 void cached_scan_done(thread_call_param_t, thread_call_param_t) { on_scan_done(); }
 void on_connect_done(int result) {
-  if (!gPower || gLinkSuppressed) {
+  if (!gPower || gLinkSuppressed || gSleepRadioOff) {
     log(6, "wifi-net: ignore join completion after explicit disconnect: %d", result);
     return;
   }
@@ -305,11 +327,12 @@ void on_connect_done(int result) {
 }
 void on_link_lost(int reason) {
   log(6, "wifi-net: link lost: reason %d", reason);
+  if (gSleepRadioOff) { log(6, "wifi-net: link lost during sleep, reported at wake"); return; }
   gAssocResult = kAssocFailed;
   post_link_down(true, reason);
 }
 void on_link_update(const nw_wifi_status *status) {
-  if (!gPower || gLinkSuppressed || status->state != NW_STA_UP) return;
+  if (!gPower || gLinkSuppressed || gSleepRadioOff || status->state != NW_STA_UP) return;
 #if SHENG_WIFI_ETHERNET
   if (status->tx_rate_100kbps) sheng_ethernet_wifi_speed(static_cast<uint64_t>(status->tx_rate_100kbps) * 100000ULL);
 #endif
@@ -320,9 +343,10 @@ void on_link_update(const nw_wifi_status *status) {
 }
 // What the address configuration exchanges, as it crosses the interface: DHCP messages (type, transaction, offered address) and ARP, the first
 // ones of each direction, and per-kind counts for the traffic line.
-struct Kinds { uint32_t arp, ip4, dhcp, ip6, other; } gKindsIn, gKindsOut;
+struct Kinds { uint32_t arp, ip4, dhcp, ip6, other, all, groups; } gKindsIn, gKindsOut;   // all: to ff:ff:ff:ff:ff:ff
 void note_frame(const uint8_t *e, size_t n, bool out) {
   Kinds &k = out ? gKindsOut : gKindsIn; const unsigned type = n >= 14 ? (e[12] << 8 | e[13]) : 0; const char *dir = out ? "out" : "in";
+  if (n >= 14 && (e[0] & 1)) { if (e[0] == 0xff) k.all++; else k.groups++; }
   if (type == 0x0806) {
     k.arp++; static unsigned shown[2];
     if (n >= 42 && shown[out]++ < 12) log(6, "wifi-net: arp %s op %u %u.%u.%u.%u asks %u.%u.%u.%u", dir, e[21], e[28], e[29], e[30], e[31], e[38], e[39], e[40], e[41]);
@@ -716,7 +740,7 @@ int apple80211(bool set, apple80211req &rq) {
   uint32_t *w = reinterpret_cast<uint32_t *>(out.raw);
   if (set) {
     switch (type) {
-    case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; const bool next = in[2] != 0; gUserJoin = true; nw_wifi_status raw; nw_wifi_status_get(&raw); if (next == gPower && (!next || raw.state != NW_STA_OFF)) { log(6, "wifi-net: power set %u (unchanged, state %u)", in[2], raw.state); post_event(kEvPowerChanged, nullptr, 0); return 0; } gPower = next; log(6, "wifi-net: power set %u", in[2]); if (!gPower) disconnect_user(); nw_wifi_power(gPower); if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(gPower ? 1 : 0); sheng_wifi_wake(); post_event(kEvPowerChanged, nullptr, 0); return 0; }
+    case kPower: { uint32_t in[6]; if (copy_in(rq, in, sizeof in)) return EFAULT; const bool next = in[2] != 0; gUserJoin = true; nw_wifi_status raw; nw_wifi_status_get(&raw); if (next == gPower && (!next || raw.state != NW_STA_OFF)) { log(6, "wifi-net: power set %u (unchanged, state %u)", in[2], raw.state); post_power(gPower); return 0; } gPower = next; log(6, "wifi-net: power set %u", in[2]); if (!gPower) disconnect_user(); nw_wifi_power(gPower); if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(gPower ? 1 : 0); sheng_wifi_wake(); post_power(gPower); return 0; }
     case kScanReq: case kScanReqMultiple: {
       if (!gPower) return ENETDOWN;
       if (gLinkSuppressed) {
@@ -859,7 +883,7 @@ int apple80211(bool set, apple80211req &rq) {
     }
   }
   switch (type) {
-  case kPower: w[0] = 1; w[1] = 1; w[2] = gPower && st.state != NW_STA_OFF ? 1 : 0; return copy_out(rq, w, 24);
+  case kPower: w[0] = 1; w[1] = 1; w[2] = gPower ? 1 : 0; return copy_out(rq, w, 24);   // gPower, never the sleep-time radio state
   case kState: return answer_value(rq, static_cast<uint32_t>(gPower ? map_state(st.state) : 0));
   case kOpMode: return answer_value(rq, 1);   // station
   case kAuthType: w[0] = 1; w[1] = 1; w[2] = gKeyed ? 0x10 : 0; w[3] = 0; return copy_out(rq, w, 16);   // {version, lower: open system, upper: WPA2 personal, extension}
@@ -989,8 +1013,10 @@ static inline bool wifiM3Available() { return &nw_wifi_m3_request != nullptr && 
 
 // Wi-Fi across platform sleep (kern.unixnu_wifi_sleep_off; 0: leave it on; liuqin's default is 1, as its chip's firmware stopped
 // in start 13 when the tablet slept with the network joined, and Wi-Fi did not come back):
-//   1: turn radio off on will-sleep (explicit link down to BSD/Apple80211, then nw_wifi_power(0)) and back on at wake,
-//      leaving gPower untouched so the wireless daemon rejoins automatically after wake.
+//   1: turn radio off on will-sleep (nw_wifi_power(0)) and back on at wake, leaving gPower untouched and keeping the
+//      Apple80211 power answer on. The link down is reported at wake, once the radio is on: a link down while the power
+//      answer is off makes airportd abort its auto-join with WiFiOff and start a 120 s retry throttle that swallows the
+//      user_wake auto-join after unlocking (observed 2026-12-28).
 //   2: after radio teardown drains, queue MHI M3 (WMI WoW handshake + ath12k_hif_suspend, no firmware reload) and leave
 //      back to M0 before radio on at wake.
 // sheng_wifi_sleep_stats: [0] off, [1] on, [2] already_off, [3] now_off, [4] m3_entered, [5] last_m3_state.
@@ -998,7 +1024,6 @@ extern "C" {
 volatile uint32_t sheng_wifi_sleep_off_enabled = 1;
 volatile uint32_t sheng_wifi_sleep_stats[6];
 }
-static bool gSleepRadioOff;
 static bool gSleepM3;
 extern "C" void sheng_wifi_sleep_radio(int sleeping) {
   if (sleeping) {
@@ -1006,11 +1031,14 @@ extern "C" void sheng_wifi_sleep_radio(int sleeping) {
     if (!level || gSleepRadioOff) return;
     if (!gPower) { sheng_wifi_sleep_stats[2] = sheng_wifi_sleep_stats[2] + 1; return; }
     log(6, "wifi-net: radio off for sleep");
-    disconnect_user();
+    gSleepRadioOff = true;
+    gUserJoin = true;
+    gAssocResult = kAssocFailed;
+    __atomic_store_n(&gJoinPending, false, __ATOMIC_RELEASE);
+    gLinkSuppressed = false;
     nw_wifi_power(0);
     if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(0);
     sheng_wifi_wake();
-    gSleepRadioOff = true;
     gSleepM3 = false;
     sheng_wifi_sleep_stats[0] = sheng_wifi_sleep_stats[0] + 1;
     sheng_wifi_sleep_stats[3] = 1;
@@ -1048,6 +1076,9 @@ extern "C" void sheng_wifi_sleep_radio(int sleeping) {
   nw_wifi_power(1);
   if (sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(1);
   sheng_wifi_wake();
+  // The radio was off while the system slept, so the old association is gone; tell BSD and Apple80211 now that the
+  // interface reports power on, and let the full-wake event's auto-join find the saved network.
+  post_link_down(false, 0);
   sheng_wifi_sleep_stats[1] = sheng_wifi_sleep_stats[1] + 1;
 }
 #if !SHENG_WIFI_ETHERNET
@@ -1144,7 +1175,11 @@ void log_traffic() {
   log(6, "wifi-net: en0 address %s, packets in %llu out %llu; frames to the stack %u, refused %u (last %d)", text, static_cast<unsigned long long>(stats.packets_in),
       static_cast<unsigned long long>(stats.packets_out), gRxFrames, gRxErrors, gRxLastError);
   log(6, "wifi-net: tx %s", tx);
-  log(6, "wifi-net: in arp %u ip4 %u dhcp %u ip6 %u other %u", gKindsIn.arp, gKindsIn.ip4, gKindsIn.dhcp, gKindsIn.ip6, gKindsIn.other);
+  char refused[120]; nw_wifi_rx_refused(refused, sizeof refused);   // fits the 160-byte log line
+  log(6, "wifi-net: rx refused %s", refused);
+  char groups[140]; nw_wifi_rx_groups(groups, sizeof groups);
+  log(6, "wifi-net: chip %s", groups);
+  log(6, "wifi-net: in arp %u ip4 %u dhcp %u ip6 %u other %u, to all %u, to groups %u", gKindsIn.arp, gKindsIn.ip4, gKindsIn.dhcp, gKindsIn.ip6, gKindsIn.other, gKindsIn.all, gKindsIn.groups);
   log(6, "wifi-net: out arp %u ip4 %u dhcp %u ip6 %u other %u", gKindsOut.arp, gKindsOut.ip4, gKindsOut.dhcp, gKindsOut.ip6, gKindsOut.other);
   log(6, "wifi-net: input stalls %u, kicks %u, cleared after a kick %u, longest %u s", gStall.count, gStall.kicks, gStall.cleared, gStall.longest);
   log(6, "wifi-net: rx no buffer %u, chained %u, longest frame %u; tx refused %u", gRxNoBuffer, gRxChains, gRxLongest, gTxRefused);

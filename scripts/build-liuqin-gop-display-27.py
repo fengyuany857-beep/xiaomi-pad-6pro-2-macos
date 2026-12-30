@@ -735,8 +735,8 @@ board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
 KITS = ROOT / 'kits/sheng'
 board_objects = []
-for stem in ('CpuFreqProbe', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe', 'AudioProbe',
-             'LiuqinKeyboard') + (('LiuqinSleep',) if MACOS else ()):
+for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe',
+             'AudioProbe', 'LiuqinKeyboard') + (('LiuqinSleep',) if MACOS else ()):
     compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
     board_objects.append(board_dir / (stem + '.o'))
 BLUETOOTH = Path(os.environ.get('QCA_BLUETOOTH_DIR') or
@@ -751,7 +751,7 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
 battery_sources = {
     'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
     'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'LiuqinStatus.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h', 'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
 }
 battery_revisions = {
     stem: f"liuqin-{stem}-" + hashlib.sha256(
@@ -794,6 +794,15 @@ board_objects.append(board_dir / 'AdspFirmware.o')
 # The system's own crash reports into the log on the cable (usb=4 only).
 compile_c(KITS / 'CrashReportLog.c', board_dir / 'CrashReportLog.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
 board_objects.append(board_dir / 'CrashReportLog.o')
+# Who uses the processors in the first minutes, into the same log.
+compile_c(KITS / 'CpuLog.c', board_dir / 'CpuLog.o')
+board_objects.append(board_dir / 'CpuLog.o')
+# What the programs that build the desktop wait for after a login, into it as well.
+compile_c(KITS / 'LoginLog.c', board_dir / 'LoginLog.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
+board_objects.append(board_dir / 'LoginLog.o')
+# The desktop's programs before the others after a login.
+compile_c(KITS / 'LoginFirst.c', board_dir / 'LoginFirst.o', 'bsd/DEVELOPMENT/kern_exec.o.json')
+board_objects.append(board_dir / 'LoginFirst.o')
 tm_bytes = tm_fw.read_bytes()
 (board_dir / 'NvtFirmwareTm.c').write_text(
     '/* Generated vendor TM touch firmware; build output only. */\n#include <stdint.h>\n'
@@ -1147,6 +1156,8 @@ sources = [
     hid_abi_path,
     hid_probe,
     KITS / 'CpuFreqProbe.cpp',
+    KITS / 'MemorySpeed.cpp',
+    KITS / 'MemoryVote.h',
     KITS / 'BacklightProbe.cpp',
     KITS / 'DisplayTimingProbe.cpp',
     KITS / 'BoardClock.cpp',
@@ -1156,11 +1167,14 @@ sources = [
     KITS / 'AdspFirmware.c',
     KITS / 'CrashReportLog.c',
     KITS / 'CrashReportText.h',
+    KITS / 'CpuLog.c',
+    KITS / 'LoginLog.c',
+    KITS / 'LoginFirst.c',
     KITS / 'BatteryProbe.cpp',
     *(KITS / name for name in sorted(set(sum(battery_sources.values(), ())))),
     KITS / 'LiuqinStatus.cpp',
     KITS / 'LiuqinStatus.h',
-    KITS / 'SoftwareAesProbe.cpp',
+    KITS / 'SoftwareAesProbe.cpp', aes_src, aes_src.with_name('OriginalAESABI.h'),
     KITS / 'FairPlayIdentity.cpp', KITS / 'FairPlayIdentity.h',
     KITS / 'AudioProbe.cpp',
     KITS / 'ShengAudioService.cpp',

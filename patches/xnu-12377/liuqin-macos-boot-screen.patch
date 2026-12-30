@@ -1,5 +1,6 @@
 The kernel's progress bar is drawn along the panel's short side, which is the side of the picture on a tablet held landscape, and without
-a logo. With boot-screen=1 the display driver draws both (package/BootScreen.c), and the kernel's bar stays away.
+a logo. With boot-screen=1 the display driver draws both (package/BootScreen.c), and the kernel's bar stays away. It is told of every
+exec: the Dock's is where the desktop begins.
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
@@ -14,3 +15,17 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
  
  #if defined(CONFIG_VC_PROGRESS_METER_SUPPORT)
  
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2836,6 +2836,10 @@
+ #endif
+ 
+ 	proc_setexecutableuuid(p, &load_result.uuid[0]);
++	extern void native_boot_screen_exec(const char *name) __attribute__((weak_import));
++	if (native_boot_screen_exec) {
++		native_boot_screen_exec(p->p_comm);
++	}
+ 
+ 	/* exec-log=1 (bring-up, default off): report every image activation on the console. */
+ 	{

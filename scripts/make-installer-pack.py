@@ -7,7 +7,12 @@
 BUILD is the liuqin_macos folder of a finished build; --kernelcache is Apple's unpacked kernel of the same build. The folder of --base has
 the boot.img, payload.img and payload.json of an image that was packaged with the seed of make-installer-seed.py and with 2 as the device
 number, so with nobody's account and nobody's number. The result has the system's layout and checksums, where its parts are in Apple's IPSW, and the payload as a
-difference to Apple's kernel. Runs on the Mac that made the build; needs zstd."""
+difference to Apple's kernel. Runs on the Mac that made the build; needs zstd.
+
+  make-installer-pack.py --add-to PACK --base FOLDER --seed FOLDER --kernelcache FILE
+
+The same for a tablet with another size of memory (LIUQIN_RAM_GB): the build in --base goes into PACK beside the first one, as the difference
+to that. The system and the seeds are the pack's own; the installer takes the build for the memory it finds."""
 import argparse
 import hashlib
 import io
@@ -17,13 +22,14 @@ import shutil
 import struct
 import subprocess
 import sys
-import tomllib
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / 'installer/tablet'), str(REPO / 'scripts')]
+import liuqin_variant  # noqa: E402
 import payload  # noqa: E402
 import start_image  # noqa: E402
 
@@ -84,7 +90,66 @@ def kernel_member(archive, record, url, wanted, size):
     return None
 
 
+def build_of(base, seed):
+    """What the installer needs of an image: (its record, the payload's volume without the seed, {name: data} of the parts around it)."""
+    about = json.loads((base / 'payload.json').read_text())
+    volume = (base / 'payload.img').read_bytes()
+    raw, tail, page = start_image.macos_kernel((base / 'boot.img').read_bytes())
+    front, _ = payload.split(raw)
+    if sha(volume) != about['payload_sha256']:
+        raise SystemExit('the payload differs from its record')
+    fat = payload.Fat(volume)
+    sizes = json.loads((seed / 'sizes.json').read_text())
+    if sha(fat.read(payload.SEED)) != sizes['seed'] or payload.number_of(fat.read(payload.TREE)) != 2:
+        raise SystemExit("the image is not one for the installer: it has somebody's data seed or device number")
+    fat.write(payload.SEED, b'')
+    return about, bytes(fat.v), {'front.bin': front, 'tail.dtb': tail, 'page.bin': page}
+
+
+def difference(volume, source, output):
+    """VOLUME as what has to be changed in SOURCE."""
+    with tempfile.TemporaryDirectory() as folder:
+        blank = Path(folder, 'volume')
+        blank.write_bytes(volume)
+        subprocess.run(['zstd', '-q', '-f', '-19', '-T0', '--long=31', f'--patch-from={source}', blank, '-o', output], check=True)
+
+
+def add(pack, base, seed, kernelcache, memory):
+    info = json.loads((pack / 'pack.json').read_text())
+    if memory == info['memory']:
+        raise SystemExit(f'the pack is itself one for {memory} GB')
+    if sha_of(seed / 'sizes.json') != sha_of(pack / 'seed/sizes.json'):
+        raise SystemExit("the seeds are not the pack's")
+    about, volume, parts = build_of(base, seed)
+    folder = pack / f'memory-{memory}'
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir()
+    with tempfile.TemporaryDirectory() as scratch:
+        first = Path(scratch, 'first')
+        subprocess.run(['zstd', '-d', '-q', '--long=31', f'--patch-from={kernelcache}', pack / 'payload.zst', '-o', first], check=True)
+        if sha_of(first) != info['payload_sha256']:
+            raise SystemExit("the pack's own payload does not come out of it")
+        difference(volume, first, folder / 'payload.zst')
+    for name, data in parts.items():
+        (folder / name).write_bytes(data)
+    info.setdefault('variants', {})[str(memory)] = dict(board=board_of(memory).get('board', {}).get('description', ''), kernel_args=about['kernel_args'], payload_sha256=sha(volume))
+    info['files'].update({f'{folder.name}/{path.name}': sha_of(path) for path in sorted(folder.iterdir())})
+    (pack / 'pack.json').write_text(json.dumps(info, indent=1, sort_keys=True) + '\n')
+    for path in sorted(folder.iterdir()):
+        print(f'{path.stat().st_size:>10} {path.relative_to(pack)}')
+
+
+def board_of(memory):
+    return liuqin_variant.board_for(REPO, str(memory))
+
+
 def main():
+    if any(word.startswith('--add-to') for word in sys.argv):
+        parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        for name in ('add-to', 'base', 'seed', 'kernelcache'):
+            parser.add_argument('--' + name, type=Path, required=True)
+        args = parser.parse_args()
+        return add(args.add_to, args.base, args.seed, args.kernelcache, int(liuqin_variant.ram()))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('build', type=Path)
     parser.add_argument('--base', type=Path, required=True)
@@ -94,7 +159,7 @@ def main():
     parser.add_argument('--version', required=True)
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    board = tomllib.loads((REPO / 'board.toml').read_text())
+    memory = int(liuqin_variant.ram())
     # The IPSW as the build's record names it.
     root = json.loads((args.build / 'userdata/userdata-root.json').read_text())
     url = args.ipsw
@@ -149,27 +214,14 @@ def main():
 
     shutil.rmtree(args.output, ignore_errors=True)
     args.output.mkdir(parents=True)
-    about = json.loads((args.base / 'payload.json').read_text())
-    volume = (args.base / 'payload.img').read_bytes()
-    raw, tail, page = start_image.macos_kernel((args.base / 'boot.img').read_bytes())
-    front, packed = payload.split(raw)
-    if sha(volume) != about['payload_sha256']:
-        raise SystemExit('the payload differs from its record')
-    fat = payload.Fat(volume)
-    seed = json.loads((args.seed / 'sizes.json').read_text())
-    if sha(fat.read(payload.SEED)) != seed['seed'] or payload.number_of(fat.read(payload.TREE)) != 2:
-        raise SystemExit("the image is not one for the installer: it has somebody's data seed or device number")
-    fat.write(payload.SEED, b'')
-    blank = args.output / 'volume'
-    blank.write_bytes(fat.v)
-    subprocess.run(['zstd', '-q', '-19', '-T0', '--long=31', f'--patch-from={args.kernelcache}', blank, '-o', args.output / 'payload.zst'], check=True)
-    blank.unlink()
-    for name, data in (('front.bin', front), ('tail.dtb', tail), ('page.bin', page), ('manifest.bin', manifest)):
+    about, volume, parts = build_of(args.base, args.seed)
+    difference(volume, args.kernelcache, args.output / 'payload.zst')
+    for name, data in (*parts.items(), ('manifest.bin', manifest)):
         (args.output / name).write_bytes(data)
     shutil.copytree(args.seed, args.output / 'seed')
-    info = dict(version=args.version, name='macOS 27.3 (26C5035r)', board=board.get('description', ''), kernel_args=about['kernel_args'],
+    info = dict(version=args.version, name='macOS 27.3 (26C5035r)', memory=memory, board=board_of(memory).get('board', {}).get('description', ''), kernel_args=about['kernel_args'],
                 system=dict(url=url, image_bytes=root['image_bytes'], manifest_sha256=root['manifest_sha256'], windows=windows), kernelcache=cache,
-                payload_sha256=sha(bytes(fat.v)), files={p.name: sha_of(p) for p in sorted(args.output.iterdir()) if p.is_file()})
+                payload_sha256=sha(volume), files={p.name: sha_of(p) for p in sorted(args.output.iterdir()) if p.is_file()})
     (args.output / 'pack.json').write_text(json.dumps(info, indent=1, sort_keys=True) + '\n')
     for path in sorted(args.output.rglob('*')):
         if path.is_file():

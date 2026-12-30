@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MENU = ROOT / 'firmware/StartStage'
-FIRMWARE = ROOT / 'firmware/novatek/novatek_nt36532_m81_fw_csot.bin'
+FIRMWARES = [ROOT / f'firmware/novatek/novatek_nt36532_m81_fw_{panel}.bin' for panel in ('csot', 'tm')]      # the installer puts in the panel's
 
 TEST = r"""
 #include <assert.h>
@@ -86,10 +86,11 @@ def main():
         (folder / 'test.c').write_text(TEST)
         subprocess.run(['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-unused-const-variable', '-fsanitize=address,undefined',
                         '-I', str(MENU), 'test.c', '-o', 'test'], cwd=folder, check=True)
-        done = subprocess.run(['./test', str(FIRMWARE)], cwd=folder, capture_output=True, text=True, timeout=60)
-    print(done.stdout + done.stderr[-2000:], end='')
-    if done.returncode or EXPECTED not in done.stdout:
-        raise SystemExit(f'expected among it:\n{EXPECTED}')
+        for firmware in FIRMWARES:
+            done = subprocess.run(['./test', str(firmware)], cwd=folder, capture_output=True, text=True, timeout=60)
+            print(firmware.name + ':\n' + done.stdout + done.stderr[-2000:], end='')
+            if done.returncode or EXPECTED not in done.stdout:
+                raise SystemExit(f'expected among it:\n{EXPECTED}')
     print("the start menu's touch screen gets its firmware and reports fingers")
 
 

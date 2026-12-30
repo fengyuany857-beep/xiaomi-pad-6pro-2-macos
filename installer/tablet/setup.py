@@ -4,8 +4,9 @@
 
   setup.py [--pack FOLDER]     the pack of installer.img; without one it can look for a newer installer, or give Android everything back
 
-Nothing is written before the page that says what is lost was confirmed. The order of the writing is such that the tablet always starts
-something: the boot partition is last, and macOS has no manifest until all of it was read back."""
+Nothing is written before the page that says what is lost was confirmed, nor on a tablet the pack has no macOS for (model.py). The order of
+the writing is such that the tablet always starts something: the boot partition is last, and macOS has no manifest until all of it was read
+back."""
 import argparse
 import ctypes
 import hashlib
@@ -28,9 +29,11 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / 'scripts')]
 import apple  # noqa: E402
 import bootimage  # noqa: E402
 import disk  # noqa: E402
+import model  # noqa: E402
 import net  # noqa: E402
 import payload  # noqa: E402
 import seed  # noqa: E402
+import seedcfg  # noqa: E402
 import start_image  # noqa: E402
 import system  # noqa: E402
 from disk import GIB, Refused, need  # noqa: E402
@@ -119,16 +122,11 @@ class Work:
                      stop=self.at == self.load)
 
 
-def words():
-    """What the bootloader said: on the command line, or put into the device tree by the start page."""
+def words(text):
+    """Android's settings in what the bootloader said."""
     found = {}
-    for path in ('/proc/cmdline', '/proc/device-tree/chosen/liuqin,abl-bootargs', '/proc/device-tree/chosen/liuqin,abl-bootconfig'):
-        try:
-            text = Path(path).read_bytes().replace(b'\0', b' ').decode('utf-8', 'replace')
-        except OSError:
-            continue
-        for key, value in re.findall(r'(androidboot\.[\w.]+)\s*=\s*"?([^\s"]*)', text):
-            found.setdefault(key, value)
+    for key, value in re.findall(r'(androidboot\.[\w.]+)\s*=\s*"?([^\s"]*)', text):
+        found.setdefault(key, value)
     return found
 
 
@@ -161,15 +159,17 @@ def number_of(version):
 
 class Tablet:
     def __init__(self):
-        self.words, self.nodes = words(), {}
+        said = model.said()
+        self.words, self.nodes = words(said), {}
         self.changed = set()      # what was written since the start: 'storage', 'boot'
         for _ in range(60):
             self.nodes = disk.nodes()
-            if {'userdata', 'metadata', 'boot_a', 'boot_b'} <= self.nodes.keys():
+            if {'metadata', 'boot_a', 'boot_b'} <= self.nodes.keys() and ('userdata' in self.nodes or 'macos' in self.nodes):
                 break
             time.sleep(0.5)
-        need({'userdata', 'metadata', 'boot_a', 'boot_b'} <= self.nodes.keys(), 'the storage was not found')
-        self.disk = self.nodes['userdata'][1]
+        need({'metadata', 'boot_a', 'boot_b'} <= self.nodes.keys() and ('userdata' in self.nodes or 'macos' in self.nodes),
+             'the storage was not found')
+        self.disk = (self.nodes.get('userdata') or self.nodes.get('macos'))[1]
         self.storage = disk.Storage(self.disk)
         suffix = self.words.get('androidboot.slot_suffix', '')
         if suffix not in ('_a', '_b'):    # the bootloader's own mark in the partition table
@@ -180,7 +180,16 @@ class Tablet:
         self.slot = 'boot' + suffix
         with open(self.nodes[self.slot][0], 'rb') as boot:
             self.present = bootimage.Present(boot.read())
-        self.memory = int(re.search(r'MemTotal:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) << 10
+        memory = int(re.search(r'MemTotal:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) << 10
+        self.model = model.Model(memory, self.storage.table.last_usable * disk.SECTOR, said)
+        if not self.model.panel and self.present.macos:      # what works there now goes on working
+            try:
+                self.model.touch = self.present.touch()
+            except (Refused, subprocess.SubprocessError, OSError) as error:
+                print('no touch firmware in the boot partition:', error, flush=True)
+        # Nothing here names this one tablet: no serial number.
+        kind = re.findall(r'(?:hwid\.\w+|androidboot\.(?:hwversion|hwlevel|hardware\.sku))\s*=\s*"?[^\s"]*', said)
+        print(f'tablet: {self.model}; panel "{self.model.panel}", memory {memory}, last sector {self.storage.table.last_usable};', *kind, flush=True)
 
     def open_storage(self):
         """Read the table again; the nodes follow it."""
@@ -222,6 +231,8 @@ class Tablet:
 
     def macos_in_userdata(self):
         """macOS as it was installed from a Mac, in the place of Android's data."""
+        if 'userdata' not in self.nodes:
+            return False
         with open(self.nodes['userdata'][0], 'rb') as part:
             return part.read(8) == b'SHNGROOT'
 
@@ -274,6 +285,7 @@ class Installer:
     def __init__(self, ui, tablet, pack):
         self.ui, self.tablet, self.pack, self.wifi = ui, tablet, pack, None
         self.online = False
+        self.told = False      # that this tablet's build is the work of contributors
         self.files, self.places = {}, {}      # of the newest release: name -> address, and where that led
 
     # ---- pages
@@ -293,7 +305,10 @@ class Installer:
         present, storage = tablet.present, tablet.storage
         installed = present.macos is not None and tablet.mounted_macos()
         items = []
-        if pack:
+        lacks = pack and tablet.model.lacks(pack.models)
+        if lacks:
+            text = f'这台平板是 {tablet.model}。\n这个安装程序{lacks}，所以不能安装或更新 macOS。平板上什么都没有改。'
+        elif pack:
             unfinished = self.unfinished()
             if installed:
                 version = present.about.get('version')
@@ -310,16 +325,21 @@ class Installer:
             items.append(dict(id='online', kind='main', title='检查更新', text='联网看看有没有新版本，有就下载并更新。你的文件、软件和设置都保留。'))
         if present.android and (storage.macos or present.macos):
             items.append(dict(id='android', kind='danger', title='恢复安卓', text='删除 macOS 和它的全部文件，把空间都还给安卓。安卓也会像新的一样重新开始。'))
+        elif storage.macos:
+            items.append(dict(id='android', kind='danger', title='把空间还给安卓', text='删除 macOS 和它的全部文件。这里没有安卓的启动镜像，接着要用电脑刷小米的官方线刷包。'))
         items.append(dict(id='power', title='重新启动或关机', text='什么都不改。'))
-        text = 'macOS 和安卓都在这台平板上。' if installed and present.android else 'macOS 已经装在这台平板上。' if installed else \
-            '平板的存储会分成两份，安卓和 macOS 各用一份，每次开机都可以选进哪个。'
-        choice = self.ui.choose('你想做什么？', text, items, note=f'安装程序 {pack.version if pack else present.about.get("version", "")}')
+        text = text if lacks else 'macOS 和安卓都在这台平板上。' if installed and present.android else 'macOS 已经装在这台平板上。' if installed else \
+            '平板的存储可以分成两份，安卓和 macOS 各用一份，每次开机都可以选进哪个；也可以只装 macOS。'
+        note = f'安装程序 {pack.version if pack else present.about.get("version", "")}  ·  {tablet.model}' + ('（社区适配）' if tablet.model.community and not lacks else '')
+        choice = self.ui.choose('没有适合这台平板的版本' if lacks else '你想做什么？', text, items, note=note)
         {'update': self.update, 'continue': self.go_on, 'install': self.install, 'online': self.newer, 'android': self.android, 'power': self.power}[choice]()
 
     def asked(self):
         """What wished() says, without the first page."""
         if not self.pack:
             self.newer()
+        elif self.tablet.model.lacks(self.pack.models):      # the first page says so
+            return
         elif self.tablet.present.macos is not None and self.tablet.mounted_macos():
             target = system.System(self.tablet.macos_device, self.pack.system)
             try:
@@ -336,6 +356,46 @@ class Installer:
 
     def message(self, title, text, button='知道了', **fields):
         self.ui.choose(title, text, [dict(id='ok', kind='main', title=button)], **fields)
+
+    def region(self):
+        items = [dict(id=code, title=info['title'], text=info['zone']) for code, info in seedcfg.REGIONS.items()]
+        return self.ui.choose('语言和地区', '选择语言、地区和时区。装好以后也可以在系统设置里改。', items, small=True, back=True)
+
+    def account(self):
+        choice = self.ui.choose('macOS 管理员',
+                                '安装时会创建管理员账户并启用自动登录。默认账户是 admin，密码也是 admin，登录后请马上改掉；也可以自己设置。',
+                                [dict(id='default', kind='main', title='使用默认账户', text='admin / admin'),
+                                 dict(id='custom', kind='main', title='自己设置用户名和密码', text='创建管理员账户并启用自动登录')], back=True)
+        if choice == 'default':
+            return seedcfg.DEFAULT_USER, seedcfg.DEFAULT_PASSWORD
+        error, user = '', ''
+        while True:
+            user = self.ui.ask('type', title='用户名',
+                               text=error or '以小写字母开头，只能包含小写字母、数字和下划线，最长 31 个字符。',
+                               button='下一步', least=1, value=user, back=True)['text']
+            fault = seedcfg.account_fault(user, 'x')
+            if fault == 'user':
+                error = '用户名要以小写字母开头，只能包含小写字母、数字和下划线，最长 31 个字符。'
+            elif fault == 'reserved':
+                error = '这是系统账户名，请换一个。'
+            else:
+                break
+        error = ''
+        while True:
+            password = self.ui.ask('type', title='密码', text=error or '自动登录会把它以容易还原的形式存在平板上，不要用别处也在用的密码。', button='下一步', least=1, value='', mask=True, back=True)['text']
+            confirm = self.ui.ask('type', title='确认密码', text='再输入一遍密码。', button='下一步', least=1, value='', mask=True, back=True)['text']
+            if password != confirm:
+                error = '两次输入的密码不一样，请重新输入。'
+                continue
+            if seedcfg.account_fault(user, password):
+                error = '密码不能为空。'
+                continue
+            return user, password
+
+    def settings(self):
+        region = self.region()
+        user, password = self.account()
+        return dict(user=user, password=password, region=region)
 
     def network(self, always=False):
         """Until there is one: a cable if there is one, otherwise the user's choice of Wi-Fi."""
@@ -415,9 +475,20 @@ class Installer:
 
     # ---- what must hold before anything is written
 
+    def fitting(self):
+        """The pack's build for this tablet, or an end. One that contributors adapted is called that before anything else is asked."""
+        kind = self.tablet.model
+        lacks = kind.lacks(self.pack.models)
+        need(not lacks, f'{kind}：{lacks}')
+        self.pack.choose(kind.memory)
+        if kind.community and not self.told:
+            self.ui.choose('社区适配的版本', f'这台平板是 {kind}。\n这种配置由社区贡献者适配。项目作者没有这样的平板，没有实机测试过，可能有功能不正常，也可能进不了 macOS。\n'
+                           '请先备份，并准备好小米的官方线刷包。',
+                           [dict(id='go', title='我知道了，继续'), dict(id='back', kind='main', title='先不继续')], back=True)
+            self.told = True
+
     def ready(self, android=True):
         tablet = self.tablet
-        need(tablet.memory > 10 * GIB, 'only the 12 GB model is supported')
         apple.ready()
         payload.ready()
         if self.pack:
@@ -427,7 +498,7 @@ class Installer:
         while battery and battery[0] < 30 and not battery[1]:
             self.ui.choose('电量不够', f'现在只有 {battery[0]}%。接上充电器再继续。', [dict(id='ok', kind='main', title='接好了')], back=True)
             battery = tablet.battery()
-        if android and not tablet.present.android:
+        if android and tablet.storage.userdata and not tablet.present.android:
             answer = self.ui.choose('启动分区里没有安卓', '以后开机就不能选安卓，也不能从这里恢复安卓。想留着安卓的话，先用小米的官方线刷包把平板刷回去，再来安装。',
                                     [dict(id='go', kind='danger', title='只装 macOS'), dict(id='no', kind='main', title='先不装')], back=True)
             if answer == 'no':
@@ -468,26 +539,52 @@ class Installer:
 
     def install(self):
         tablet, storage = self.tablet, self.tablet.storage
+        self.fitting()
         self.ready()
         room = storage.room
         least_macos = -(-(self.pack.system['image_bytes'] + system.RESERVE) // GIB) + 1 + LEAST_MACOS
-        need(room >= disk.LEAST_ANDROID + least_macos, 'the storage is too small')
-        answer = self.ui.ask('share', title='给安卓留多少空间？', text='拖动滑块，或者点下面的按钮。剩下的全部给 macOS。', button='下一步', total=room,
-                             least=disk.LEAST_ANDROID, most=room - least_macos, value=disk.LEAST_ANDROID, back=True,
-                             note='macOS 系统本身占 18 GB 左右，其余放你的文件。以后想改这个比例，只能重新安装。')
+        need(room >= least_macos, 'the storage is too small')
+        android_gib = 0      # without its boot image there is no Android to keep
+        if tablet.present.android:
+            answer = self.ui.ask('share', title='给安卓留多少空间？',
+                                 text='拖动滑块或点下面的按钮，剩下的都给 macOS。安卓可以是 0，否则至少 16 GB。',
+                                 button='下一步', total=room, least=0, most=room - least_macos, value=disk.LEAST_ANDROID,
+                                 android_least=disk.LEAST_ANDROID, back=True,
+                                 note='选 0 GB 只装 macOS（单系统），不给安卓留空间，开机也不再出现安卓入口。macOS 系统本身占 18 GB 左右，其余放你的文件。以后想改这个比例，只能重新安装。')
+            android_gib = answer['value']
+        settings = self.settings()
         self.network()
-        lost = '安卓里的全部数据' if not tablet.mounted_macos() and not tablet.macos_in_userdata() else '安卓和现在这个 macOS 里的全部数据'
-        self.ui.choose('最后确认', f'安卓 {answer["value"]} GB，macOS {room - answer["value"]} GB。\n{lost}都会清空，照片、文件和软件都找不回来。',
+        if android_gib == 0:
+            space = f'只安装 macOS（单系统），全部 {room} GB 给 macOS，不给安卓留空间。'
+            lost = '安卓的启动部分和平板上的全部数据'
+        else:
+            space = f'安卓 {android_gib} GB，macOS {room - android_gib} GB。'
+            lost = '安卓里的全部数据' if not tablet.mounted_macos() and not tablet.macos_in_userdata() else '安卓和现在这个 macOS 里的全部数据'
+        self.rehearse(settings, (room - android_gib) * GIB)
+        region = seedcfg.REGIONS[settings['region']]['title']
+        self.ui.choose('最后确认', f'{space}\n管理员账户 {settings["user"]}，语言和地区 {region}。\n{lost}都会清空，照片、文件和软件都找不回来。'
+                       + ('' if android_gib else '\n以后想用回安卓，要用电脑刷小米的官方线刷包。'),
                        [dict(id='go', kind='danger', title='清空并安装', text='下载约 14 GB，时间主要看网速。')], back=True)
-        self.do_install(answer['value'])
+        self.do_install(android_gib, settings)
 
     def go_on(self):
+        self.fitting()
         self.ready()
-        self.network()
-        if self.own_data():      # an update that stopped: the user's files are still there
+        own = self.own_data()
+        if own:      # an update that stopped: the user's files are still there
+            self.network()
             self.do_update()
         else:
-            self.do_install(None)
+            settings = self.settings()
+            self.network()
+            self.rehearse(settings, self.tablet.storage.macos.bytes)
+            self.do_install(None, settings)
+
+    def rehearse(self, settings, most):
+        """Write the account into a data volume in memory, as it is done again after the download: what cannot work must end before anything is lost."""
+        self.ui.show('list', title='正在准备账户…', text='', items=[])
+        blob, _, identity = seed.for_size(self.pack.seeds, system.largest_seed(most, self.pack.system['image_bytes']))
+        seedcfg.apply(blob, identity, settings)
 
     def own_data(self):
         """The seed and the number of the macOS in the boot partition, if the data on the storage are that macOS's."""
@@ -523,9 +620,10 @@ class Installer:
             work.next()
             target.check()
 
-    def do_install(self, android):
+    def do_install(self, android, settings=None):
         """ANDROID: GiB for Android, None to go on with the partitions as they are."""
         tablet, pack = self.tablet, self.pack
+        settings = seedcfg.settings(**(settings or {}))
         steps = ['划分存储', '从苹果下载并写入系统', '核对写入的内容', '制作这台平板的启动部分', '写入启动分区']
         work = Work(self.ui, '正在安装 macOS', steps, [1, 70, 12, 14, 3], 1, self.stop)
         number = self.number()
@@ -535,9 +633,9 @@ class Installer:
             tablet.changed.add('storage')
             tablet.storage.apply(tablet.storage.shared(android))
             tablet.open_storage()
-            device = tablet.macos_device
-            wipe(tablet.nodes['userdata'][0])
-            wipe(tablet.nodes['metadata'][0])
+            for name in ('userdata', 'metadata'):
+                if name in tablet.nodes:
+                    wipe(tablet.nodes[name][0])
         device = tablet.macos_device
         writable(device, True)
         work.next()
@@ -546,14 +644,17 @@ class Installer:
             self.put_system(target, work)
             work.next()
             blob, size, identity = seed.for_size(pack.seeds, system.largest_seed(target.bytes, pack.system['image_bytes']))
+            blob, identity = seedcfg.apply(blob, identity, settings)
             target.new_store(size, identity)
             image = self.boot_image(blob, number, work)
             target.finish(pack.manifest())
         finally:
             target.close()
         self.write_boot(image, work)
-        self.message('装好了', '点下面的按钮重新启动。开机会先出现选择页：不碰它，几秒后自动进 macOS；按音量键可以改选安卓。\n\n'
-                     '第一次进 macOS 要多等一两分钟。账户是 admin，密码也是 admin，进去以后请马上改掉。', '重新启动')
+        account = ('账户是 admin，密码也是 admin，进去以后请马上改掉。' if (settings['user'], settings['password']) == (seedcfg.DEFAULT_USER, seedcfg.DEFAULT_PASSWORD)
+                   else f'账户是 {settings["user"]}，密码是你刚才设置的。')
+        self.message('装好了', '点下面的按钮重新启动。开机会先停在选择页：点 macOS，或者按一下音量上键。\n\n'
+                     '第一次进 macOS 要多等一两分钟。' + account, '重新启动')
         restart()
 
     def boot_image(self, blob, number, work):
@@ -565,8 +666,10 @@ class Installer:
                 got[0] += more
                 work.report(got[0], size * 3)
             volume = self.pack.volume(lambda start, length: self.fetch(start, length, count), folder)
-        installer = bootimage.environment(self.pack, INITRD.read_bytes()) if INITRD.exists() else None
-        return bootimage.build(self.pack, volume, blob, number, self.tablet.present.android, installer,
+        touch = self.tablet.model.touch
+        installer = bootimage.environment(self.pack, INITRD.read_bytes(), touch) if INITRD.exists() else None
+        android = self.tablet.present.android if self.tablet.storage.userdata else None
+        return bootimage.build(self.pack, volume, blob, number, android, installer, touch,
                                lambda done, total: work.report(total + 2 * done, 3 * total))
 
     def write_boot(self, image, work):
@@ -581,6 +684,7 @@ class Installer:
         work.report(1, 1, force=True)
 
     def update(self):
+        self.fitting()
         self.ready(android=False)
         self.network()
         self.do_update()
@@ -608,13 +712,18 @@ class Installer:
     # ---- giving everything back
 
     def android(self):
+        """With Android's boot image everything is as before macOS. Without it only the storage is, and the rest comes from Xiaomi's own package."""
         tablet = self.tablet
+        whole = tablet.present.android is not None
         self.ready(android=False)
-        self.ui.choose('最后确认', 'macOS 和里面的全部文件会删除，安卓里的数据也会清空。\n之后平板只有安卓，和刚买来时一样从头设置。',
-                       [dict(id='go', kind='danger', title='清空并恢复安卓')], back=True)
-        work = Work(self.ui, '正在恢复安卓', ['写回安卓的启动分区', '归还空间'], [60, 40], None, None, '不要关机，很快就好。')
-        original = start_image.android_boot(self.present_image())
-        self.write_boot(original, work)
+        self.ui.choose('最后确认', 'macOS 和里面的全部文件会删除，安卓里的数据也会清空。\n' + (
+                       '之后平板只有安卓，和刚买来时一样从头设置。' if whole else
+                       '之后平板上两个系统都没有，要用电脑刷小米的官方线刷包才能进安卓。请先把线刷包下载好，线刷脚本选不重新上锁的那个。'),
+                       [dict(id='go', kind='danger', title='清空并恢复安卓' if whole else '清空并把空间还给安卓')], back=True)
+        work = Work(self.ui, '正在恢复安卓', ['写回安卓的启动分区', '归还空间'][not whole:], [60, 40][not whole:], None, None, '不要关机，很快就好。')
+        if whole:
+            image = self.present_image()      # Android's own where an installation stopped before its last step
+            self.write_boot(start_image.android_boot(image) if tablet.present.parts else image, work)
         work.next()
         writable(tablet.disk, True)
         tablet.changed.add('storage')
@@ -624,6 +733,9 @@ class Installer:
         wipe(tablet.nodes['userdata'][0])
         wipe(tablet.nodes['metadata'][0])
         work.report(1, 1, force=True)
+        if not whole:
+            self.message('空间还给安卓了', '点下面的按钮进入 Fastboot，再用电脑刷小米的官方线刷包。', '进入 Fastboot')
+            restart('bootloader')
         self.message('安卓恢复好了', '点下面的按钮重新启动。第一次开机要多等一会儿。', '重新启动')
         restart()
 
@@ -656,22 +768,21 @@ class Installer:
             elif choice == 'network':
                 if self.wifi:
                     self.wifi.leave()
-                self.network(always=True)
+                self.online = False      # also when no other one is chosen
+                self.network()
         if not newer:
             self.message('已经是最新版本', f'现在是 {have}。', back=True)
+            return
+        lacks = self.tablet.model.lacks(info.get('models') or model.BEFORE)
+        if lacks:
+            self.message('新版本不适合这台平板', f'有新版本 {version}，但是{lacks}。\n这台平板是 {self.tablet.model}。没有下载，平板上什么都没有改。', back=True)
             return
         self.ui.choose(f'有新版本 {version}', info.get('changes', ''), [dict(id='go', kind='main', title='下载并更新', text=f'下载 {size / 1e6:.0f} MB，接着更新。你的文件、软件和设置都保留。')], back=True)
         work = Work(self.ui, '正在下载新版本', ['下载安装程序'], [1], 0, self.stop, '断网会自动重试。')
         work.next()
         path = Path('/run/installer-' + digest + '.img')
         self.places.pop('installer.img', None)
-        if path.exists() and path.stat().st_size >= size:
-            path.unlink()
-        apple.persistent(lambda: self.download('installer.img', path, size, work))
-        with open(path, 'rb') as file:
-            if path.stat().st_size != size or hashlib.file_digest(file, 'sha256').hexdigest() != digest:
-                path.unlink()
-                raise Refused('the download is damaged')
+        self.image(path, size, digest, work)
         self.run(path)
 
     def open(self, name, **headers):
@@ -692,6 +803,14 @@ class Installer:
         self.files = {}      # a release that came out since is seen
         with self.open(name) as reply:
             return reply.read(most)
+
+    def image(self, path, size, digest, work):
+        """The new installer, whole. What an attempt before this one left is not gone on with: it may be damaged, or of another release."""
+        path.unlink(missing_ok=True)
+        apple.persistent(lambda: self.download('installer.img', path, size, work))
+        with open(path, 'rb') as file:
+            if path.stat().st_size != size or hashlib.file_digest(file, 'sha256').hexdigest() != digest:
+                raise apple.Invalid('the download is damaged')
 
     def download(self, name, path, size, work):
         have = path.stat().st_size if path.exists() else 0

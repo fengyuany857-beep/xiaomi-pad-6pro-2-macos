@@ -359,10 +359,12 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_fp_calls, CTLTYPE_STRING | CTLFLAG_RD | CTLF
 extern volatile int32_t native_battery_stats[16] __attribute__((weak_import));
 extern volatile int32_t native_battery_raw[10] __attribute__((weak_import));
 extern volatile int32_t native_charger_stats[16] __attribute__((weak_import));
-extern volatile int32_t native_charger_auth_stats[32] __attribute__((weak_import));
+extern volatile int32_t native_charger_auth_stats[44] __attribute__((weak_import));
+extern volatile uint32_t native_usb_stats[54] __attribute__((weak_import));
+extern volatile uint32_t native_ucsi_role_stats[4] __attribute__((weak_import));
 static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
-  char text[1024];
+  char text[1408];
   size_t at = 0;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
@@ -394,9 +396,11 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
     static const char f_auth[] BDE_DC =
       "charger-auth: state=%d attach=%d result=%d last=%d gauges=%x adapter=%d pending=%x read=%d write=%d errors=%d timeout=%d retry=%d host=%d valid=%x\n";
     static const char f_pd[] BDE_DC =
-      "charger-pd: svid=%x pdo2=%x id=%x apdo=%d watts=%d fast=%d quick=%d pps_ptf=%d fg_fast=%d version=%x adapter_mv=%d adapter_temp=%d\n";
+      "charger-pd: svid=%x pdo2=%x id=%x apdo=%d watts=%d fast=%d quick=%d real=%d port=%d version=%x adapter_mv=%d adapter_temp=%d\n";
     static const char f_pump[] BDE_DC =
       "charger-pumps: ok=%d/%d bus_current=%d/%d bus_voltage=%d battery_voltage=%d\n";
+    static const char f_guard[] BDE_DC =
+      "charger-guard: permitted=%d blocked=%x connector=%d adc=%d fed=%d tries=%d battery=%d given=%d stop=%d stopped=%d again=%d level=%d\n";
     const volatile int32_t *a = native_charger_auth_stats;
     int n = snprintf(text + at, sizeof text - at, f_auth,
                      a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13]);
@@ -406,6 +410,16 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
     if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
     n = snprintf(text + at, sizeof text - at, f_pump,
                  a[22], a[23], a[24], a[25], a[26], a[27]);
+    if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
+    n = snprintf(text + at, sizeof text - at, f_guard, a[32], a[33], a[34], a[35], a[36], a[37], a[38], a[39], a[40], a[41], a[42], a[43]);
+    if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
+  }
+  // QcomUcsi.h: the port manager, and what became of the host data role that Xiaomi's chargers are asked for.
+  if (&native_usb_stats && &native_ucsi_role_stats) {
+    static const char f_role[] BDE_DC =
+      "charger-role: ucsi=%x status=%x cci=%x changes=%x connections=%u asked=%u busy=%u why=%x\n";
+    const volatile uint32_t *u = native_usb_stats, *r = native_ucsi_role_stats;
+    int n = snprintf(text + at, sizeof text - at, f_role, u[40], u[41], u[42], u[43], r[0], r[1], r[2], r[3]);
     if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
   }
 #pragma clang diagnostic pop
@@ -799,6 +813,22 @@ static int unixnu_charge_limit SYSCTL_HANDLER_ARGS {
 static const char d_charge_limit[] BDE_DC = "Opt-in battery charge limit percent (0=off, 60..95)";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_charge_limit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_charge_limit, "I",
             d_charge_limit);
+
+// ShengBattery.cpp. A name without underscores: it is typed on the tablet.
+extern int sheng_battery_fast_charge(int set, int value) __attribute__((weak_import));
+static int unixnu_fast_charge SYSCTL_HANDLER_ARGS {
+#pragma unused(arg1, arg2)
+  if (!&sheng_battery_fast_charge) return ENOTSUP;
+  int value = sheng_battery_fast_charge(0, 0);
+  const int error = sysctl_handle_int(oidp, &value, 0, req);
+  if (error || !req->newptr) return error;
+  const int auth = unixnu_require_root(req);
+  if (auth) return auth;
+  return sheng_battery_fast_charge(1, value) < 0 ? EINVAL : 0;
+}
+static const char d_fast_charge[] BDE_DC = "Fast charging, until the next restart (0=off, 1=on as at the start, 2=Xiaomi's chargers only, 3=PPS without Xiaomi's handshake; 11 to 13 the same with the battery counted 10 degrees warmer)";
+SYSCTL_PROC(_kern, OID_AUTO, fastcharge, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_fast_charge, "I",
+            d_fast_charge);
 
 static int unixnu_kb_backlight SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)

@@ -2,9 +2,8 @@
 #include "ShengBattmgr.h"
 
 #ifndef LIUQIN_BATTMGR_REVISION
-#define LIUQIN_BATTMGR_REVISION "未标记"
+#define LIUQIN_BATTMGR_REVISION "unmarked"
 #endif
-
 const char *sheng_battmgr_revision(void) {return LIUQIN_BATTMGR_REVISION;}
 
 /* Battery properties as this board's firmware numbers them (one more after charge control limit max than the common list): status 0,
@@ -12,8 +11,9 @@ const char *sheng_battmgr_revision(void) {return LIUQIN_BATTMGR_REVISION;}
  * now 9 (uA), thermal level 10, its max 11, charge current 12 (uA), temperature 13 (hundredths of a degree), technology 14, charge
  * counter 15 (uAh), cycle count 16, full design 17 (uAh), full 18 (uAh), model 19 (a string), time to full 20 (s), time to empty 21 (s).
  * USB: online 0, voltage now 1 (uV), voltage max 2, current now 3 (uA), current max 4, input current limit 5, type 6, adapter type 7.
- * 小米板级属性采用 MiCode 的 liuqin-t-oss 编号。USB 6 不作为充电器分类依据。
- * 电量采用标准电池属性。板级电量计只供诊断，不能假定存在两节电池。 */
+ * Board, as liuqin numbers them (ShengChargeAuth.h has the source; sheng's numbers differ from the fifth on): battery authenticated 3,
+ * adapter type 6, PD adapter authenticated 19, input suspended 37, adapter watts 46, the fuel gauges 120/121 and 152/153, second gauge
+ * authenticated 139. */
 static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmStatus] = {SHENG_BATTMGR_OP_BATTERY_GET, 0, 0},
     [BmPresent] = {SHENG_BATTMGR_OP_BATTERY_GET, 2, 0},
@@ -28,11 +28,11 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmUsbCurrent] = {SHENG_BATTMGR_OP_USB_GET, 3, 0},
     [BmTimeToEmpty] = {SHENG_BATTMGR_OP_BATTERY_GET, 21, 0},
     [BmTimeToFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 20, 0},
-    /* 板级电量计剩余容量常规轮询，避免快充期间 AppleRawCurrentCapacity 滞后冻结；满充容量仍低频轮询。 */
-    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x78, 0},
-    [BmGauge1Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0x79, 1},
-    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 0x98, 0},
-    [BmGauge2Full] = {SHENG_BATTMGR_OP_BOARD_GET, 0x99, 1},
+    /* the fuel gauges: remaining and full charge of each (mAh) */
+    [BmGauge1Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 120, 0},
+    [BmGauge1Full] = {SHENG_BATTMGR_OP_BOARD_GET, 121, 0},
+    [BmGauge2Remaining] = {SHENG_BATTMGR_OP_BOARD_GET, 152, 0},
+    [BmGauge2Full] = {SHENG_BATTMGR_OP_BOARD_GET, 153, 0},
     [BmFull] = {SHENG_BATTMGR_OP_BATTERY_GET, 18, 1},
     [BmDesign] = {SHENG_BATTMGR_OP_BATTERY_GET, 17, 1},
     [BmCycles] = {SHENG_BATTMGR_OP_BATTERY_GET, 16, 1},
@@ -42,12 +42,12 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmChargeType] = {SHENG_BATTMGR_OP_BATTERY_GET, 3, 0},
     [BmThermalLevel] = {SHENG_BATTMGR_OP_BATTERY_GET, 10, 0},
     [BmChargeCurrent] = {SHENG_BATTMGR_OP_BATTERY_GET, 12, 0},
-    [BmRealType] = {SHENG_BATTMGR_OP_BOARD_GET, 0x06, 0},
-    [BmPowerMax] = {SHENG_BATTMGR_OP_BOARD_GET, 0x2c, 0},
-    [BmPdVerified] = {SHENG_BATTMGR_OP_BOARD_GET, 0x13, 0},
-    [BmAuthentic] = {SHENG_BATTMGR_OP_BOARD_GET, 0x03, 1},
-    [BmSlaveAuthentic] = {SHENG_BATTMGR_OP_BOARD_GET, 0x8b, 1},
-    [BmInputSuspend] = {SHENG_BATTMGR_OP_BOARD_GET, 0x25, 0},
+    [BmRealType] = {SHENG_BATTMGR_OP_BOARD_GET, 6, 0},
+    [BmPowerMax] = {SHENG_BATTMGR_OP_BOARD_GET, 46, 0},
+    [BmPdVerified] = {SHENG_BATTMGR_OP_BOARD_GET, 19, 0},
+    [BmAuthentic] = {SHENG_BATTMGR_OP_BOARD_GET, 3, 1},
+    [BmSlaveAuthentic] = {SHENG_BATTMGR_OP_BOARD_GET, 139, 1},
+    [BmInputSuspend] = {SHENG_BATTMGR_OP_BOARD_GET, 37, 0},
 };
 #define NO_CYCLE 0xff
 
@@ -65,6 +65,8 @@ void sheng_battmgr_init(ShengBattmgr *b)
     for (unsigned i = 0; i < sizeof *b; ++i) ((uint8_t *)b)[i] = 0;
     b->cursor = NO_CYCLE;
     b->last_timeout = -1;
+    b->sdp_limit_ua = 900000;  /* a configured USB 3 port's 900 mA; the firmware's current limiting backs off if the port sags */
+    b->limit_port = -1;
     b->keyboard_wanted = b->keyboard_acked = b->keyboard_in_flight = -1;
 }
 
@@ -101,7 +103,7 @@ static void advance(ShengBattmgr *b)
 
 void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
 {
-    if (b->cursor != NO_CYCLE) {if (slow || !b->refresh_wanted) b->refresh_wanted = 1 + (slow != 0); return;}
+    if (b->cursor != NO_CYCLE) {b->refresh_wanted = 1 + (slow != 0); return;}
     b->keyboard_tries = 0;  /* periodic cycles retry an unacknowledged state, at most three sends per cycle */
     b->slow_due = slow || !(b->valid & (1u << BmFull));
     b->cursor = 0;
@@ -111,7 +113,7 @@ void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
 
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES])
 {
-    if (b->in_flight || b->keyboard_in_flight >= 0) return 0;
+    if (b->in_flight || b->limit_in_flight || b->keyboard_in_flight >= 0) return 0;
     if (b->keyboard_wanted >= 0 && b->keyboard_wanted != b->keyboard_acked && b->keyboard_tries < 3) {
         header(out, SHENG_BATTMGR_OP_BOARD_SET);
         put32(out + 12, 0);
@@ -120,6 +122,16 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
         b->keyboard_in_flight = b->keyboard_wanted;
         b->keyboard_acked = -1;  /* after a timeout the firmware may still have applied this write */
         b->keyboard_tries++;
+        return SHENG_BATTMGR_REQUEST_BYTES;
+    }
+    if (b->limit_due) {
+        header(out, SHENG_BATTMGR_OP_USB_SET);
+        put32(out + 12, 0);
+        put32(out + 16, 5);  /* input current limit */
+        put32(out + 20, b->limit_due);
+        b->limit_in_flight = b->limit_due;
+        b->limit_due = 0;
+        b->limit_tries++;
         return SHENG_BATTMGR_REQUEST_BYTES;
     }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields) return 0;
@@ -131,32 +143,22 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
     return SHENG_BATTMGR_REQUEST_BYTES;
 }
 
-static int valid_value(int field, int32_t value)
+/* The input current limit a port type gets from the host side: a standard port (SDP 1) the configured value, a charging downstream port
+ * (CDP 3) its 1.5 A; others (dedicated chargers, Type-C current, PD contracts) are the firmware's own. */
+static uint32_t wanted_limit(const ShengBattmgr *b, int port)
 {
-    switch (field) {
-    case BmStatus: return value >= 0 && value <= 4;
-    case BmPresent: case BmUsbOnline: case BmPdVerified: case BmInputSuspend:
-    case BmAuthentic: case BmSlaveAuthentic: return value == 0 || value == 1;
-    case BmCapacity: return value >= 0 && value <= 10000;
-    case BmTemperature: return value >= -4000 && value <= 9000;
-    case BmVoltage: return value > 0 && value <= 20000000;
-    case BmCurrent: return value >= -30000000 && value <= 30000000;
-    /* 边界用于识别无效遥测，不能用于设定电流或电压。 */
-    case BmUsbVoltage: return value >= 0 && value <= 50000000;
-    case BmUsbCurrent: case BmUsbMax: return value >= 0 && value <= 10000000;
-    case BmUsbAdapter: case BmRealType: return value >= 0 && value <= 0xff;
-    case BmPowerMax: return value >= 0 && value <= 240;
-    case BmCharge: return value >= 0 && value <= 30000000;
-    case BmFull: case BmDesign: return value > 0 && value <= 30000000;
-    default: return value >= 0;
-    }
+    return port == 1 ? b->sdp_limit_ua : port == 3 ? 1500000u : 0u;
 }
 
-void sheng_battmgr_supply_changed(ShengBattmgr *b, int slow)
+/* After a cycle: a set is due when the port wants a higher limit than the firmware reports, at most three tries per port type. */
+static void check_limit(ShengBattmgr *b)
 {
-    /* 连接变化可能发生在串行属性读取之间。丢弃本轮电源遥测，下一轮重采。 */
-    if (b->cursor != NO_CYCLE) b->supply_changed = 1;
-    sheng_battmgr_refresh(b, slow);
+    const int port = (b->valid >> BmUsbAdapter) & 1 ? b->value[BmUsbAdapter] : (b->valid >> BmUsbType) & 1 ? b->value[BmUsbType] : 0;
+    if (port != b->limit_port) {b->limit_port = port; b->limit_tries = 0;}
+    const uint32_t want = wanted_limit(b, port);
+    if (!want || b->limit_tries >= 3) return;
+    if ((b->valid >> BmUsbLimit) & 1 && b->value[BmUsbLimit] >= (int32_t)want - 100000) return;  /* 100 mA under it: input limiting */
+    b->limit_due = want;
 }
 
 /* Ends the cycle when the cursor ran past the last field; starts the remembered one. Returns 1 when a cycle ended. */
@@ -165,8 +167,7 @@ static int finish(ShengBattmgr *b)
     if (b->cursor == NO_CYCLE || b->cursor < BmFields) return 0;
     b->cursor = NO_CYCLE;
     b->cycles_done++;
-    b->supply_stale = b->supply_changed;
-    b->supply_changed = 0;
+    check_limit(b);
     if (b->refresh_wanted) {
         const int slow = b->refresh_wanted == 2;
         b->refresh_wanted = 0;
@@ -178,6 +179,7 @@ static int finish(ShengBattmgr *b)
 void sheng_battmgr_timeout(ShengBattmgr *b)
 {
     if (b->keyboard_in_flight >= 0) {b->keyboard_in_flight = -1; b->keyboard_result = -60; b->timeouts++; return;}
+    if (b->limit_in_flight) {b->limit_in_flight = 0; b->limit_result = -60; b->timeouts++; return;}
     if (b->cursor == NO_CYCLE || !b->in_flight) return;
     b->timeouts++;
     b->last_timeout = b->cursor;
@@ -191,10 +193,8 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
     if (length < 12 || le32(data) != SHENG_BATTMGR_OWNER) {b->ignored++; return BmIgnored;}
     const uint32_t type = le32(data + 4), opcode = le32(data + 8);
     if (opcode == SHENG_BATTMGR_OP_NOTIFICATION) {
-        if (length != 16) {b->ignored++; return BmIgnored;}
         b->notifications++;
-        if (le32(data + 12) == SHENG_BATTMGR_OP_USB_GET) sheng_battmgr_supply_changed(b, 0);
-        else sheng_battmgr_refresh(b, 0);
+        sheng_battmgr_refresh(b, 0);
         return BmNotified;
     }
     if (type != SHENG_BATTMGR_TYPE_REQUEST) {b->ignored++; return BmIgnored;}
@@ -212,16 +212,25 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
         b->keyboard_in_flight = -1;
         return BmAnswer;
     }
+    if (opcode == SHENG_BATTMGR_OP_USB_SET) {
+        if (!b->limit_in_flight || length < 24 || le32(data + 12) != 5) {b->ignored++; return BmIgnored;}
+        b->limit_result = (int32_t)le32(data + 20);
+        if (!b->limit_result) b->limit_sets++;
+        b->limit_in_flight = 0;
+        sheng_battmgr_refresh(b, 0);  /* read the limit back */
+        return BmAnswer;
+    }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields || !b->in_flight || length < 24) {b->ignored++; return BmIgnored;}
     const uint32_t property = le32(data + 12), value = le32(data + 16), result = le32(data + 20);
     if (opcode != kFields[b->cursor].opcode || property != kFields[b->cursor].property) {b->ignored++; return BmIgnored;}
     b->responses++;
-    if (result || !valid_value(b->cursor, (int32_t)value)) {
+    if (result) {
         b->errors++;
         b->valid &= ~(1u << b->cursor);
     } else {
         b->value[b->cursor] = (int32_t)value;
         b->valid |= 1u << b->cursor;
+        b->charge_known |= (1u << b->cursor) & ((1u << BmStatus) | (1u << BmUsbOnline));
     }
     advance(b);
     return finish(b) ? BmCycleDone : BmAnswer;
@@ -243,53 +252,50 @@ static uint32_t family(int type)
 
 void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
 {
-#define HAS(f) ((b->valid >> (f)) & 1u)
+#define HAS(f) (((b->valid | b->charge_known) >> (f)) & 1u)
 #define V(f) (b->value[(f)])
-    *s = (ShengBatterySnapshot){0};
-    s->present_known = HAS(BmPresent) || HAS(BmCapacity);
-    s->present = HAS(BmPresent) ? V(BmPresent) == 1 : HAS(BmCapacity);
-    s->external_known = !b->supply_stale && HAS(BmUsbOnline);
-    s->status_known = !b->supply_stale && HAS(BmStatus) && V(BmStatus) != 0;
-    s->external = s->external_known && V(BmUsbOnline) == 1;
-    s->charge_known = HAS(BmCapacity);
-    if (s->charge_known) s->percent = (V(BmCapacity) + 50) / 100;
-    s->suspend_known = s->external && HAS(BmInputSuspend);
-    s->input_suspended = s->suspend_known && V(BmInputSuspend) == 1;
-    s->charging = s->external && s->status_known && V(BmStatus) == 1 && !s->input_suspended;
-    s->fully_charged = s->external && s->status_known && V(BmStatus) == 4;
-    s->voltage_known = HAS(BmVoltage);
-    s->current_known = HAS(BmCurrent);
-    if (s->voltage_known) s->voltage_mv = V(BmVoltage) / 1000;
-    if (s->current_known) s->current_ma = -(V(BmCurrent) / 1000);
-    s->temperature_valid = HAS(BmTemperature);
-    if (s->temperature_valid) s->temperature = V(BmTemperature);
-    s->raw_mah = HAS(BmCharge) ? V(BmCharge) / 1000 : 0;
+    const int status = HAS(BmStatus) ? V(BmStatus) : 0;  /* POWER_SUPPLY_STATUS: 1 charging, 2 discharging, 3 not charging, 4 full */
+    s->present = HAS(BmPresent) ? V(BmPresent) != 0 : HAS(BmCapacity);
+    s->external_known = HAS(BmUsbOnline);
+    s->status_known = HAS(BmStatus);
+    s->external = HAS(BmUsbOnline) && V(BmUsbOnline) != 0;
+    /* liuqin uses standard PMIC GLINK BmCapacity (hundredths of a percent);
+     * fall back to sheng's dual-cell board fuel gauges only if BmCapacity is absent. */
+    const int gauges = HAS(BmGauge1Remaining) && HAS(BmGauge1Full) && HAS(BmGauge2Remaining) && HAS(BmGauge2Full);
+    const int64_t remaining = gauges ? (int64_t)(uint32_t)V(BmGauge1Remaining) + (uint32_t)V(BmGauge2Remaining) : 0;
+    const int64_t full = gauges ? (int64_t)(uint32_t)V(BmGauge1Full) + (uint32_t)V(BmGauge2Full) : 0;
+    const int cap_ok = HAS(BmCapacity) && V(BmCapacity) >= 0 && V(BmCapacity) <= 10000;
+    int percent = cap_ok ? (V(BmCapacity) + 50) / 100 : (full > 0 ? (int)((remaining * 100 + full / 2) / full) : 0);
+    s->percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    s->charge_known = full > 0 || HAS(BmCapacity);
+    s->charging = s->external && status == 1;
+    s->fully_charged = s->external && (status == 4 || s->percent == 100);
+    s->critical = s->present && s->external_known && !s->external && s->percent <= 2;
+    s->voltage_mv = HAS(BmVoltage) ? V(BmVoltage) / 1000 : 0;
+    s->current_ma = HAS(BmCurrent) ? -V(BmCurrent) / 1000 : 0;
+    /* -40 to 90 C; the firmware answers a fixed out-of-range value when it has no reading */
+    s->temperature_valid = HAS(BmTemperature) && V(BmTemperature) >= -4000 && V(BmTemperature) <= 9000;
+    s->temperature = s->temperature_valid ? V(BmTemperature) : 0;
+    /* The capacities come in uAh, but this tablet gives the charge left in mAh (start 11: 5, at 82 % of 6437 mAh). */
+    s->raw_mah = HAS(BmCharge) ? (V(BmCharge) < 100000 ? V(BmCharge) : V(BmCharge) / 1000) : 0;
     s->full_mah = HAS(BmFull) ? V(BmFull) / 1000 : 0;
-    if (s->charge_known && s->percent >= 5 && s->raw_mah <= 10) {
-        int gauge_mah = 0;
-        if (HAS(BmGauge1Remaining) && V(BmGauge1Remaining) > 0) gauge_mah += V(BmGauge1Remaining) / 1000;
-        if (HAS(BmGauge2Remaining) && V(BmGauge2Remaining) > 0) gauge_mah += V(BmGauge2Remaining) / 1000;
-        if (gauge_mah > 10 && (s->full_mah <= 0 || gauge_mah <= s->full_mah + 500))
-            s->raw_mah = gauge_mah;
-        else if (s->full_mah > 0)
-            s->raw_mah = (s->full_mah * s->percent + 50) / 100;
-    }
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
+    /* The gauge reports times in seconds, and a negative or huge value when it has none. */
     s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;
-    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 &&
-                          (!s->charge_known || s->percent > 95 || V(BmTimeToFull) >= 180) ? V(BmTimeToFull) / 60 : -1;
+    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 ? V(BmTimeToFull) / 60 : -1;
     if (s->external) {
-        const int type = HAS(BmRealType) && V(BmRealType) > 0 ? V(BmRealType) :
-                         HAS(BmUsbAdapter) ? V(BmUsbAdapter) : 0;
-        s->adapter_family = family(type);
-        s->input_known = HAS(BmUsbVoltage) && V(BmUsbVoltage) > 0 && HAS(BmUsbCurrent);
-        if (s->input_known) {
-            s->input_mv = V(BmUsbVoltage) / 1000;
-            s->input_ma = V(BmUsbCurrent) / 1000;
-        }
-        s->adapter_ma = HAS(BmUsbMax) ? V(BmUsbMax) / 1000 : 0;
-        s->adapter_watts = HAS(BmPowerMax) ? V(BmPowerMax) : 0;
+        const int adapter = HAS(BmUsbAdapter) && V(BmUsbAdapter) > 0 ? V(BmUsbAdapter) : HAS(BmUsbType) ? V(BmUsbType) : 0;
+        s->adapter_family = family(adapter);
+        s->adapter_mv = HAS(BmUsbVoltage) ? V(BmUsbVoltage) / 1000 : 0;
+        s->adapter_ma = HAS(BmUsbMax) && V(BmUsbMax) > 0 ? V(BmUsbMax) / 1000 : HAS(BmUsbCurrent) ? V(BmUsbCurrent) / 1000 : 0;
+        if (s->adapter_mv < 0) s->adapter_mv = 0;
+        if (s->adapter_ma < 0) s->adapter_ma = -s->adapter_ma;
+        s->adapter_watts = HAS(BmPowerMax) && V(BmPowerMax) > 0 ? V(BmPowerMax) :
+            (int)(((int64_t)s->adapter_mv * s->adapter_ma + 500000) / 1000000);
+    } else {
+        s->adapter_family = 0;
+        s->adapter_mv = s->adapter_ma = s->adapter_watts = 0;
     }
 #undef HAS
 #undef V

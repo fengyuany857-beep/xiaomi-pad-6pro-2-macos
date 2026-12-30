@@ -304,6 +304,10 @@ bool Draws::prepare(const Topology &topology) {
         coverage = right > x && bottom > y ? VkRect2D{{x, y}, {uint32_t(right - x), uint32_t(bottom - y)}} : VkRect2D{};
     }
     ++_part.drawGroups;
+    // A whole clip allows full coverage. Geometry may still cover less.
+    if (coverage.offset.x == 0 && coverage.offset.y == 0 &&
+        coverage.extent.width == _pass.width() && coverage.extent.height == _pass.height())
+        ++_part.wholeDraws;
     const uint64_t px = uint64_t(coverage.extent.width) * coverage.extent.height;
     if (_pipeline->_blendsColor) _part.blendPixels += px;
     if (_pipeline->_fetchesColor) _part.fetchPixels += px;

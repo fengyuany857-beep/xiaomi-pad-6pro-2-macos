@@ -45,6 +45,11 @@ usb &
 
 i=0
 until [ -e /dev/fb0 ] || [ $i -ge 60 ]; do i=$((i+1)); sleep 0.25; done
+# A Tianma panel has a touch firmware of its own; with the other one left and right are exchanged. The driver reads the file each time the
+# panel comes on, so here it only has to find the right one under the name in the device tree.
+touch=/usr/lib/firmware/novatek/liuqin/novatek_nt36532_m81_fw
+if cat /proc/cmdline /proc/device-tree/chosen/bootargs /proc/device-tree/chosen/liuqin,abl-bootargs /proc/device-tree/chosen/liuqin,abl-bootconfig 2>/dev/null |
+    tr '\0' ' ' | grep -q 'dsi_display0.*m81_36_02_0a'; then cp ${touch}_tm.bin ${touch}_csot.bin; fi
 # After the start page the panel stays black when Linux starts it for the first time, though its picture is sent without an error, and
 # shows it when it is turned off and on again (reports/installer-runs.md). The touch driver begins with the panel: it finishes first.
 sleep 1

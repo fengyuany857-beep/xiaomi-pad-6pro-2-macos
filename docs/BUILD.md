@@ -22,6 +22,7 @@ cd source
 | `scripts/build-mac.sh driver` | 编译显卡驱动 |
 | `scripts/build-mac.sh system` | 做系统镜像 `first-start/userdata-root.simg` 和它的校验表，约 17 GB |
 | `scripts/build-mac.sh pack 0.1.5` | 做安装包里和 macOS 有关的部分 `pack/0.1.5` |
+| `LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5` | 可选，在上一步之后：把 8 GB 内存的版本加进同一个 `pack/0.1.5`，见[别的机型](#别的机型) |
 | `scripts/build-mac.sh account` | 只有从 Mac 启动才要：平板的账户，默认 `admin` / `admin`，想自己定就用 `account custom` |
 | `scripts/build-mac.sh boot 名字` | 只有从 Mac 启动才要：启动镜像 `first-start/boot-名字.img` |
 
@@ -39,7 +40,30 @@ cd source
 python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_basecore-8f10084c installer.img
 ```
 
-它下载 `installer/inputs.toml` 里固定的文件并核对 SHA-256：Linux 内核、设备树和固件来自 [小米平板 6 Pro 的 Ubuntu 项目](https://github.com/yzddmr6/xiaomipad-6pro-mainline)的 `installer.img`，Python、OpenSSL 和 Wi‑Fi 工具来自 Ubuntu，界面用 LVGL。得到 `installer.img` 和 `installer.json`，两个文件一起放进 Release，平板上的“检查更新”找的就是它们。Release 的标签就是版本号，正文写更新了什么：MiPadTools 按标签判断有没有新版本，把正文当更新说明显示。`--changes "一两句话"` 写进 `installer.json`，显示在更新页上。
+**开发时不用第二步。** 有一份以前做好的 `installer.img` 时，在做 `pack` 的那台 Mac 上就能拼出新的，不下载、不编译，镜像也不用离开 Mac：
+
+```sh
+python3 scripts/build-installer.py --pack pack/0.1.5 --linux-of 以前的/installer.img installer.img
+fastboot boot installer.img
+```
+
+Linux、触屏界面和选择页取自以前的镜像，安装程序自己的 Python 文件取自本仓库。触屏界面、选择页或 `installer/inputs.toml` 改过以后它会停下，那时要按下面的办法重新做一次（以前的镜像是 0.1.9 或更早的，里面没有记录，只会提醒）。
+
+在 Linux 上从头做时，它下载 `installer/inputs.toml` 里固定的文件并核对 SHA-256：Linux 内核、设备树和固件来自 [小米平板 6 Pro 的 Ubuntu 项目](https://github.com/yzddmr6/xiaomipad-6pro-mainline)的 `installer.img`，Python、OpenSSL 和 Wi‑Fi 工具来自 Ubuntu，界面用 LVGL。得到 `installer.img` 和 `installer.json`，两个文件一起放进 Release，平板上的“检查更新”找的就是它们。Release 的标签就是版本号，正文写更新了什么：MiPadTools 按标签判断有没有新版本，把正文当更新说明显示。`--changes "一两句话"` 写进 `installer.json`，显示在更新页上。
+
+### 版本号
+
+三个数字，`大版本.推送版本.刷写测试版本`：
+
+| 数字 | 什么时候变 |
+| --- | --- |
+| 第一个，大版本 | 只在项目作者说的时候 |
+| 第二个，推送版本 | 推送并发布以后，下一轮开发加一，第三个数字回到 0 |
+| 第三个，刷写测试版本 | 每做一个刷到平板上试的镜像加一 |
+
+决定发布时，不另外编号：Release 的标签就是通过测试的那个镜像的版本号。比如 0.1.x 这一轮发布以后，开发从 0.2.0 开始，试 0.2.1、0.2.2……，其中哪个决定发布，就发布哪个。测试版不上传。
+
+三个数字逐个按大小比较，0.1.20 比 0.1.9 新，0.2.0 比 0.1.20 新；平板上的“检查更新”（`installer/tablet/setup.py` 的 `number_of`）和 MiPadTools（`ErhaiVersion.h`）都是这样比的，所以版本号只能是三个数字，不带字母。
 
 各部分在哪里：
 
@@ -47,17 +71,38 @@ python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_
 | --- | --- |
 | `firmware/StartStage/` | 开机选择页。它是启动分区里最先运行的代码，决定进 macOS、安卓还是安装程序 |
 | `installer/tablet/` | 平板上的安装程序：分区表、从 Apple 下载和解密、核对、数据卷、启动镜像、Wi‑Fi |
+| `installer/tablet/model.py` | 检测内存、存储和屏幕，判断安装包里有没有这台平板的版本，哪些算社区适配 |
+| `installer/tablet/seedcfg.py` | 把选好的账户、语言和地区写进新的数据卷；选默认的就原样用安装包里的 |
 | `installer/ui/` | 触屏界面 |
+| `installer/apfs.ko` | 安装程序的 Linux 用来挂载数据卷的内核模块，来源和重新编译的办法见[下面](#重新编译-apfsko) |
 | `installer/init`、`installer/inputs.toml` | 安装环境的第一个程序、外部文件的版本和校验值 |
 | `scripts/start_image.py` | 把选择页、macOS、安卓和安装程序放进一个启动镜像，也能从里面取回安卓的镜像 |
+
+数据卷模板（Mac 上的 `pack/seed`）现在带着简体中文、中国大陆和上海时区。沿用以前的模板也能装，只是选默认设置时也要在平板上现写一次；把 `pack/seed` 移走，再做一次 `pack` 就有了。更新不用模板，已经装好的平板不受影响。
+
+### 重新编译 apfs.ko
+
+仓库里的 `installer/apfs.ko` 是 [@Dimerry](https://github.com/Dimerry) 编译的 [linux-apfs-rw](https://github.com/linux-apfs/linux-apfs-rw)（GPL-2.0）提交 `03187127`，加上 `installer/patches/linux-apfs-rw-empty-free-queue.patch`。它只能装进安装程序现在的内核 `6.17.0-rc1-liuqin-next20261112b-gc25f056e0c20`，换内核就要重新编译。用同一版 GCC（Ubuntu 15.2.0-16ubuntu1）从源码再编译过一次，代码、数据和重定位都一样，不同的只有版本字符串和一个源文件路径。
+
+内核源码是 [yzddmr6/linux-sm8450-liuqin](https://github.com/yzddmr6/linux-sm8450-liuqin) 的 `c25f056e0c20`，配置藏在内核自己里面（`scripts/extract-ikconfig`）：
+
+```sh
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+cp 安装程序内核的配置 linux/.config
+make -C linux olddefconfig modules_prepare
+git -C linux-apfs-rw apply "$PWD"/installer/patches/linux-apfs-rw-empty-free-queue.patch
+(cd linux-apfs-rw && ./genver.sh)
+make -C linux M=$PWD/linux-apfs-rw KBUILD_MODPOST_WARN=1 modules
+aarch64-linux-gnu-strip --strip-debug linux-apfs-rw/apfs.ko
+```
 
 检查，改了上面任何一样都要跑：
 
 | 命令 | 查什么 |
 | --- | --- |
-| `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
+| `scripts/check-installer.py --core UniXNU --seed pack/0.1.5/seed` | 各种内存、存储和屏幕的检测与拒绝，两种内存的版本放在一个安装包里；分区表（含损坏的和不认识的）、断线续传、文件损坏、每一种大小的数据卷；用内核自己的代码读结果 |
 | `scripts/check-start-stage.py`、`scripts/check-start-menu.py`、`scripts/check-start-touch.py` | 选择页在 QEMU 里用按键和触摸启动三种系统，按键和手指的各种顺序，触摸芯片的模型收到完整固件并报出手指的位置 |
-| `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓。约 8 分钟 |
+| `scripts/check-installer-vm.py installer.img …` | 整个 `installer.img` 在一台虚拟平板里：别的内存和屏幕会被拒绝或标成社区适配（`--memory 8 --panel tm` 换一台虚拟平板走完全部步骤）；点触屏安装、中途断电、继续、从选择页进安装程序、联网更新、恢复安卓；`install-single look-single restore-single` 是 0 GB 的单系统。约 8 分钟 |
 
 # 充电候选版回归
 
@@ -77,7 +122,7 @@ python3 scripts/build-installer.py --pack pack/0.1.5 --edk2 UniXNU/out/feeds/mu_
 
 改内核或驱动时，不必每次写启动分区：`fastboot boot first-start/boot-名字.img` 只在内存里运行。它要求平板上已经有一份系统。两种情况：
 
-- 用安装程序装好的平板：数据卷和安装时的账户文件对应，另做的启动镜像认不出原来的数据，会当成空的。**现在还不能这样混用。**
+- 用安装程序装好的平板：数据卷和安装时的账户文件对应，另做的启动镜像认不出原来的数据。**不能直接混用**，要先[读回平板上的数据种子](SEED-READBACK.md)，用它来构建。
 - 全部从 Mac 装：`fastboot flash userdata first-start/userdata-root.simg` 把系统写进 `userdata`（清空平板），用加了 `data-reset=1` 的镜像启动**一次**，之后用不加它的。`seed-backup/` 一直留着，换一份就等于重装。
 
 启动日志经 USB 传到 Mac：
@@ -92,6 +137,33 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 
 本仓库是 [UniXNU](https://github.com/UniXNU/UniXNU) 的一个设备仓库（Format 2），从 [Dimerry/UniXNU-liuqin](https://github.com/Dimerry/UniXNU-liuqin) `9b65699` 开始，改成了 12 GB + 256 GB、华星屏的机型。系统是 macOS 27.3 测试版（`26C5035r`，arm64e）。各项功能的状态在[首页](../README.md#支持状态)，逐次启动的记录在 [reports/ram-starts.md](../reports/ram-starts.md)，每一部分的依据和限制在 `porting.toml`。
 
+## 别的机型
+
+三样东西不同，办法也不同：
+
+| 不同在 | 怎么处理 |
+| --- | --- |
+| 屏幕（华星、天马） | 触摸固件不一样，用错会左右颠倒。安装包里两份都有，安装程序按检测到的屏幕写进开机选择页、安装环境的设备树和内核参数（`touch-fw=`）。不用另外构建 |
+| 存储 | 安装程序按实际容量划分区、选数据卷的大小。不用另外构建 |
+| 内存（12 GB、8 GB） | 引导固件的内存表和内核的内存窗口是编译进去的，所以每种内存要构建一次，放进同一个安装包 |
+
+带 8 GB 版本的安装包，先照常做 12 GB 的 `pack`，再加一次：
+
+```sh
+scripts/build-mac.sh pack 0.1.5
+LIUQIN_RAM_GB=8 scripts/build-mac.sh pack 0.1.5
+```
+
+第二条把 8 GB 版本作为和 12 GB 版本的差别存进 `pack/0.1.5/memory-8/`，安装包大约多几 MB。只做第一条也可以，8 GB 的平板会看到“没有适合这台平板的版本”。支持哪些机型写在 `installer.json` 的 `models` 里，平板检查更新时先看它再下载。
+
+`LIUQIN_RAM_GB=8` 也能用在 `boot` 和 `system` 前面，做从 Mac 启动用的 8 GB + 128 GB 天马屏镜像；`scripts/package.sh` 的 `--ram 8gb` 是同一件事。它在 `build/liuqin-device-8gb` 生成一个临时设备目录，合并 `variants/8gb.toml`（`touch-fw=1`、128 GB `userdata`、`data_gib=80`、4 GiB owned window）和 `variants/8gb/MemoryMapLib.c`，默认文件不变。对应的检查用同一个环境变量：`LIUQIN_RAM_GB=8 python3 scripts/check-low-memory.py`。
+
+8 GB 的内存表来自 [#6](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/6)，跟着一台 8 GB 平板的 Bootloader 给出的内存节点走；[#10](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/10) 的另一份没有采用。天马屏在安装时换固件的做法来自 [#8](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/8)。这些都没有在项目自己的平板上试过。
+
+8 GB 各种屏幕和存储容量共用一份内存表。在原有 8 MiB 预留之外，再保留 `[0x837C00000, 0x83AF00000)` 和 `[0x83B500000, 0x83D300000)`，少交给系统 81 MiB。一台 8 GB + 128 GB 华星屏平板在第一段的 `0x839700000` 发生异常，见[社区实测](../reports/ram-starts.md#8-gb-华星屏社区实测)。两段都要留：[#20](https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/pull/20) 里读出的同一台平板的内存节点缺 `[0x839700000, 0x839D00000)` 和 `[0x83BB00000, 0x840000000)`，后一处从第二段中间开始。一台 8 GB + 128 GB 天马屏平板（HyperOS 3.0.7）的内存节点和它完全一样。Bootloader 不报的位置每个系统版本不同，所以从 `0x837400000` 到 `0x840000000` 整段都不用。`scripts/check-liuqin.py` 会检查该页是否保留。12 GB 的内存表不变。
+
+## 默认配置
+
 主要的值在 `board.toml`：
 
 | 项目 | 值 | 来源 |
@@ -100,7 +172,7 @@ tools/env/bin/python3 source/scripts/liuqin-usb-log.py --output start.log --seco
 | 内存布局 | `owned_memory_size = 0x180000000`，高位 `0x800000000` 起归内核；低位 2 GiB 里空闲的部分经 `owned_memory_outside_reserved` 排除后也交给系统。系统看到 10.98 GiB | 本机 `/proc/iomem`；[1696108518/UniXNU-liuqin-ipados27](https://github.com/1696108518/UniXNU-liuqin-ipados27) 的 12 GB 真机 |
 | 从 Mac 装时的 `userdata` | `first_lba = 2758144`、`last_lba = 61731834`、`lba_bytes = 4096`（256 GB 机型） | 本机只读实测（`sda35`，241,556,238,336 字节）。用 `installer.img` 装时，分区由平板上的安装程序按实际容量划 |
 | Data 卷 | `data_gib = 200`（从 Mac 装）；安装包里按分区大小选，24 到 480 GiB | |
-| 触摸固件 | `touch-fw=0`，华星屏 | 本机面板 `mdss_dsi_m81_42_02_0b`；天马屏（`m81_36_02_0a`）要用 `touch-fw=1`，用错会左右颠倒 |
+| 触摸固件 | `touch-fw=0`，华星屏 | 本机面板 `mdss_dsi_m81_42_02_0b`；天马屏（`m81_36_02_0a`）要用 `touch-fw=1`，安装程序会换 |
 | 页大小 | CPU 16 KiB，显卡 4 KiB；`liuqin_macos_4k_defconfig` 是 4 KiB 的备用配置，没有在平板上试过 | |
 | 存储、USB、触摸驱动的芯片参数 | SM8475 / 1800×2880 | 官方驱动写的是平板 6S Pro（SM8550）的值。存储、USB 取自 [jcs66/UniXNU-liuqin-ipados27](https://github.com/jcs66/UniXNU-liuqin-ipados27)（同型号真机）；`scripts/check-liuqin.py` 会拦截改回去的情况 |
 | 显卡驱动 | `gpu_backend = "m2v"` 是退路；镜像里另带 TurnipMetal，启动参数 `gpu-turnip=1` 时用它。`scripts/build-mac.sh` 编译过显卡驱动就会加上这个参数，第 21 次启动起一直在用 | 移植自 [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) |

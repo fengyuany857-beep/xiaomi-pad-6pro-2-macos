@@ -3,10 +3,15 @@
 """installer.img: the installer's Linux with the pack, started with `fastboot boot installer.img` on the tablet.
 
   build-installer.py --pack FOLDER --edk2 FOLDER [--inputs FOLDER] [--work FOLDER] OUTPUT
+  build-installer.py --pack FOLDER --linux-of INSTALLER.IMG [--work FOLDER] OUTPUT
 
 --pack is what make-installer-pack.py wrote, --edk2 the EDK II tree of the UniXNU build (out/feeds/mu_basecore-*), whose compressor the
 tablet uses. The rest is downloaded as installer/inputs.toml says, or taken from --inputs by its name. Runs on Linux; needs
-aarch64-linux-gnu-gcc, make, zstd, dpkg-deb, device-tree-compiler and fontTools."""
+aarch64-linux-gnu-gcc, make, zstd, dpkg-deb, device-tree-compiler and fontTools.
+
+--linux-of takes Linux, its files, the interface and the start page from an installer.img made before, and only the installer's own
+programs from this repository. That downloads and compiles nothing and needs zstd alone, so the Mac that made the pack can do it. It stops
+if what is compiled has changed since that image was made; an image without a record of that is taken with a word about it."""
 import argparse
 import gzip
 import hashlib
@@ -26,6 +31,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'scripts'))
 import start_image  # noqa: E402
 
+sys.path.insert(0, str(REPO / 'installer/tablet'))
+import bootimage  # noqa: E402
+
 CROSS = 'aarch64-linux-gnu-'
 # From the Ubuntu port's own command line, without its debugging: the clocks the bootloader left on stay on, the sensors' processor stays off.
 # That kernel gives the screen to its log unless it is told otherwise; the installer draws on /dev/fb0.
@@ -40,6 +48,10 @@ UNUSED = ('usr/share/doc usr/share/man usr/share/lintian usr/share/bug usr/share
           'usr/lib/systemd lib/systemd usr/lib/python3.12/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3,unittest,pydoc_data,distutils,asyncio,'
           'multiprocessing,sqlite3,curses,dbm,xml,wsgiref,xmlrpc,venv,__pycache__,config-3.12-aarch64-linux-gnu} usr/lib/aarch64-linux-gnu/{gconv,audit} '
           'etc/python3.12 usr/lib/python3.12/sitecustomize.py').split()
+
+
+PROGRAMS = 'opt/installer'   # where the installer's own files are
+COMPILED = ('installer/ui', 'installer/inputs.toml', 'firmware/StartStage', 'firmware/novatek', 'scripts/build-start-stage.sh')
 
 
 def sha(data):
@@ -61,24 +73,51 @@ def run(*command, **options):
     subprocess.run([str(word) for word in command], check=True, **options)
 
 
-def cpio(folder):
-    """The folder as a newc archive that only depends on what is in it."""
-    out, paths = bytearray(), [Path('.')] + sorted(p.relative_to(folder) for p in folder.rglob('*'))
+def entry(real):
+    """A file's mode and data in the archive."""
+    if real.is_symlink():
+        return 0o120777, os.readlink(real).encode()
+    if real.is_dir():
+        return 0o040755, b''
+    return 0o100000 | (0o755 if os.access(real, os.X_OK) else 0o644), real.read_bytes()
+
+
+def archive(entries):
+    """A newc archive of {name: (mode, data)} that only depends on them."""
+    out = bytearray()
 
     def add(name, mode, data=b'', links=1, number=0):
         raw = name.encode() + b'\0'
         out.extend(b'070701' + b''.join(b'%08X' % v for v in (number, mode, 0, 0, links, 0, len(data), 0, 0, 0, 0, len(raw), 0)) + raw)
         out.extend(bytes(-len(out) % 4) + data + bytes(-len(data) % 4))
-    for number, path in enumerate(paths, 1):
-        real = folder / path
-        if real.is_symlink():
-            add(str(path), 0o120777, os.readlink(real).encode(), number=number)
-        elif real.is_dir():
-            add(str(path), 0o040755, links=2, number=number)
-        else:
-            add(str(path), 0o100000 | (0o755 if os.access(real, os.X_OK) else 0o644), real.read_bytes(), number=number)
+    for number, name in enumerate(sorted(entries, key=Path), 1):
+        mode, data = entries[name]
+        add(name, mode, data, links=2 if mode >> 12 == 4 else 1, number=number)
     add('TRAILER!!!', 0)
     return bytes(out)
+
+
+def cpio(folder):
+    """The folder as a newc archive that only depends on what is in it."""
+    return archive({str(p.relative_to(folder)): entry(p) for p in (folder, *folder.rglob('*'))})
+
+
+def archived(data):
+    """The {name: (mode, data)} of each of the newc archives in DATA, which stand behind each other."""
+    found, entries, at = [], {}, 0
+    while data[at:at + 6] == b'070701':
+        fields = [int(data[at + 6 + 8 * i:at + 14 + 8 * i], 16) for i in range(13)]
+        name = data[at + 110:at + 110 + fields[11] - 1].decode()
+        body = at + 110 + fields[11]
+        body += -body % 4
+        at = body + fields[6]
+        at += -at % 4
+        if name == 'TRAILER!!!':
+            found.append(entries)
+            entries = {}
+        else:
+            entries[name] = (fields[1], data[body:body + fields[6]])
+    return found
 
 
 def packed(data, level=19):
@@ -158,18 +197,11 @@ def root(work, files, edk2, ubuntu_ramdisk):
     (top / 'etc/group').write_text('root:x:0:\n')
     (top / 'etc/hosts').write_text('127.0.0.1 localhost\n')
     (top / 'etc/nsswitch.conf').write_text('hosts: files dns\n')
-    # The installer itself, in the layout of the repository.
-    for name in ('installer/tablet', 'installer/udhcpc.script', 'scripts/start_image.py'):
-        target = top / 'opt/installer' / name
+    for name, (mode, data) in programs().items():
+        target = top / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        if (REPO / name).is_dir():
-            shutil.copytree(REPO / name, target, ignore=shutil.ignore_patterns('__pycache__'))
-        else:
-            shutil.copy(REPO / name, target)
-    shutil.copy(REPO / 'installer/udhcpc.script', top / 'etc/udhcpc.script')
-    (top / 'etc/udhcpc.script').chmod(0o755)
-    shutil.copy(REPO / 'installer/init', top / 'init')
-    (top / 'init').chmod(0o755)
+        target.write_bytes(data)
+        target.chmod(mode & 0o777)
     # The interface, its letters, and the compressor of the firmware's payload.
     source = work / 'lvgl'
     if not source.exists():
@@ -194,17 +226,67 @@ def root(work, files, edk2, ubuntu_ramdisk):
     return top
 
 
+def programs():
+    """The installer itself, in the layout of the repository: what of its files is not compiled."""
+    files = [p.relative_to(REPO) for p in sorted((REPO / 'installer/tablet').rglob('*')) if p.is_file() and '__pycache__' not in p.parts]
+    found = {f'{PROGRAMS}/{name}': entry(REPO / name) for name in (*files, 'installer/apfs.ko', 'installer/udhcpc.script', 'scripts/start_image.py')}
+    for name in ('etc/udhcpc.script', 'init'):
+        found[name] = (0o100755, (REPO / 'installer' / Path(name).name).read_bytes())
+    return found
+
+
+def compiled():
+    """A checksum of the sources of what is compiled or downloaded: the interface, the start page and the pins."""
+    whole = hashlib.sha256()
+    for name in COMPILED:
+        for path in sorted((REPO / name).rglob('*')) if (REPO / name).is_dir() else [REPO / name]:
+            if path.is_file() and not path.name.startswith('.') and 'Test' not in path.parts:
+                whole.update(f'{path.relative_to(REPO)} {sha(path.read_bytes())}\n'.encode())
+    return whole.hexdigest()
+
+
+def earlier(image):
+    """The record of what was compiled, page 0, kernel, device tree, the files of Linux with this repository's programs, and the parts of the pack that stay, all of an
+    installer.img made before."""
+    page, kernel, both, tree, _ = start_image.boot_parts(image)
+    files, pack = archived(subprocess.run(['zstd', '-dcq'], input=both, capture_output=True, check=True).stdout)
+    before = json.loads(pack['pack/pack.json'][1]).get('compiled')
+    if before is None:
+        print('that image has no record of the sources of its interface and its start page: they are taken as they are', file=sys.stderr)
+    elif before != compiled():
+        raise SystemExit(f'the interface, the start page or the pins ({", ".join(COMPILED)}) changed since that image was made: build it on Linux')
+    files = {name: held for name, held in files.items() if not name.startswith(f'{PROGRAMS}/installer/tablet/')} | programs()
+    for name in programs():
+        for parent in Path(name).parents:
+            files.setdefault(str(parent), (0o040755, b''))
+    return before, page, kernel, tree, files, {name: pack[f'pack/{name}'][1] for name in ('linux.gz', 'installer.dtb', 'start.bin')}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--pack', type=Path, required=True)
-    parser.add_argument('--edk2', type=Path, required=True)
+    parser.add_argument('--edk2', type=Path)
+    parser.add_argument('--linux-of', type=Path, metavar='INSTALLER.IMG')
     parser.add_argument('--inputs', type=Path)
     parser.add_argument('--work', type=Path, default=REPO / 'build/installer')
     parser.add_argument('--level', type=int, default=19, help='of zstd; a lower one for a quick try')
     parser.add_argument('--changes', default='', help='what is new, in a line or two: the page that offers this version to an older one shows it')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
+    if bool(args.edk2) == bool(args.linux_of):
+        parser.error('give --edk2 or --linux-of')
     args.work.mkdir(parents=True, exist_ok=True)
+    pack = args.work / 'pack'
+    shutil.rmtree(pack, ignore_errors=True)
+    shutil.copytree(args.pack, pack / 'pack')
+    pack /= 'pack'
+    if args.linux_of:
+        record, page, kernel, tree, files, kept = earlier(args.linux_of.read_bytes())
+        for name, data in kept.items():
+            (pack / name).write_bytes(data)
+            (pack / name).chmod(0o755 if name == 'start.bin' else 0o644)
+        finish(args, pack, page, kernel, start_image.gunzip(kernel)[0], tree, archive(files), record)
+        return
     inputs = args.inputs or args.work / 'inputs'
     inputs.mkdir(parents=True, exist_ok=True)
     pins = tomllib.loads((REPO / 'installer/inputs.toml').read_text())
@@ -220,22 +302,29 @@ def main():
     tree = args.work / 'installer.dtb'
     tree.write_bytes(dtb)
     run('fdtput', '-t', 's', tree, '/chosen', 'bootargs', LINE)
-    initrd = packed(cpio(top), args.level)
-    pack = args.work / 'pack'
-    shutil.rmtree(pack, ignore_errors=True)
-    shutil.copytree(args.pack, pack / 'pack')
-    pack /= 'pack'
     (pack / 'linux.gz').write_bytes(gzip.compress(image, 9, mtime=0))
     (pack / 'installer.dtb').write_bytes(start_image.tree_with_room(tree.read_bytes()))
     run(REPO / 'scripts/build-start-stage.sh', pack / 'start.bin')
+    finish(args, pack, page, kernel, image, tree.read_bytes(), cpio(top), compiled())
+
+
+def finish(args, pack, page, kernel, image, tree, files, record):
+    """installer.img of Linux's parts, the archive of its files, the pack, and the record of what was compiled (None: not known)."""
+    initrd = packed(files, args.level)
     info = json.loads((pack / 'pack.json').read_text())
     info['environment'] = dict(image=len(image), initrd=len(initrd), initrd_sha256=sha(initrd), cmdline=LINE)
-    for name in ('linux.gz', 'installer.dtb', 'start.bin'):
+    if record:
+        info['compiled'] = record
+    info.setdefault('memory', 12)      # a pack made before there were others
+    # The panels' touch firmwares: the installer puts the one of its tablet into the start page.
+    touch = [f'touch-{index}.bin' for index in range(len(bootimage.TOUCH_NAMES))]
+    for name, of in zip(touch, bootimage.TOUCH_NAMES):
+        (pack / name).write_bytes((REPO / f'firmware/novatek/novatek_nt36532_m81_fw_{of}.bin').read_bytes())
+    for name in ('linux.gz', 'installer.dtb', 'start.bin', *touch):
         info['files'][name] = sha((pack / name).read_bytes())
     (pack / 'pack.json').write_text(json.dumps(info, indent=1, sort_keys=True) + '\n')
     both = initrd + packed(cpio(pack.parent), args.level)
 
-    tree = tree.read_bytes()
     head = bytearray(page)
     struct.pack_into('<I', head, 8, len(kernel))
     struct.pack_into('<I', head, 16, len(both))
@@ -244,7 +333,7 @@ def main():
     if start_image.boot_parts(out)[1:4] != (kernel, both, tree):
         raise SystemExit('the image does not read back as it was put together')
     args.output.write_bytes(out)
-    about = dict(version=info['version'], size=len(out), sha256=sha(out), changes=args.changes)
+    about = dict(version=info['version'], size=len(out), sha256=sha(out), changes=args.changes, models=bootimage.models_of(info))
     args.output.with_suffix('.json').write_text(json.dumps(about, indent=1, ensure_ascii=False) + '\n')
     print(f'{args.output}: {len(out)} bytes, sha256 {about["sha256"]}\n  Linux {len(kernel)}, its files {len(initrd)}, the pack {len(both) - len(initrd)}')
 

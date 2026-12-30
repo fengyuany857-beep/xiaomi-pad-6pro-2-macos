@@ -60,6 +60,7 @@ typedef struct {
     bool ready;
     const char *library;
     UABoolGetFn isEnabled;
+    UABoolGetFn isRunning;
     UAVirtualKeyboardSetFn setEnabled;
     UABoolGetFn switchControlEnabled;
     char error[160];
@@ -88,7 +89,7 @@ static IONotificationPortRef gPort = NULL;
 static io_iterator_t gCoverMatchIter = 0;
 static io_service_t gCoverService = 0;
 static io_object_t gCoverInterest = 0;
-static bool gCoverAttached = false;
+static bool gCoverAttached = false, gCoverKnown = false;
 
 static io_iterator_t gHidMatchIter = 0;
 static io_iterator_t gHidTermIter = 0;
@@ -128,6 +129,8 @@ static bool loadUaBackend(void) {
         gUa.library = kLibs[i];
         gUa.isEnabled = isEn;
         gUa.setEnabled = setEn;
+        gUa.isRunning = (UABoolGetFn)dlsym(handle, "_UniversalAccessAssistiveControlIsRunning");
+        if (!gUa.isRunning) note("_UniversalAccessAssistiveControlIsRunning unavailable: going by the setting alone");
         gUa.switchControlEnabled = (UABoolGetFn)dlsym(handle, "UASwitchControlIsEnabled");
         return true;
     }
@@ -138,6 +141,9 @@ static bool loadUaBackend(void) {
 
 // launchd runs an agent of the login window as root and one of a desktop as its user.
 static bool atLoginWindow(void) { return geteuid() == 0; }
+
+// Without the call that tells, as if the program did what the setting says.
+static bool systemKeyboardRuns(void) { return gUa.isRunning ? gUa.isRunning() : gUa.isEnabled(); }
 
 static bool readBoolProperty(io_service_t service, CFStringRef key, bool *out) {
     if (!service) return false;
@@ -246,11 +252,16 @@ static void inspectHidDevice(io_service_t service, ExternalKeyboard *info, bool 
     hidInspectUsages(service, &info->primaryUsagePage, &info->primaryUsage, hasUsage);
     bool builtIn = false;
     readBoolProperty(service, CFSTR(kIOHIDBuiltInKey), &builtIn);
+    CFTypeRef descriptor = IORegistryEntryCreateCFProperty(service, CFSTR(kIOHIDReportDescriptorKey), kCFAllocatorDefault, 0);
+    const bool typesLetters = descriptor && CFGetTypeID(descriptor) == CFDataGetTypeID() &&
+        osk_types_letters(CFDataGetBytePtr(descriptor), (size_t)CFDataGetLength(descriptor));
+    if (descriptor) CFRelease(descriptor);
     *isExternal = osk_is_external_keyboard(builtIn,
                                            info->ioClass,
                                            info->transport,
                                            info->primaryUsagePage,
-                                           info->primaryUsage);
+                                           info->primaryUsage,
+                                           typesLetters);
 }
 
 // The one of this login session.
@@ -287,6 +298,7 @@ static void refreshCoverAttached(void) {
     bool attached = false;
     if (gCoverService && readBoolProperty(gCoverService, CFSTR(COVER_ATTACH_KEY), &attached)) {
         gCoverAttached = attached;
+        gCoverKnown = true;
     } else {
         gCoverAttached = false;
     }
@@ -296,6 +308,7 @@ static OskFacts facts(void) {
     return (OskFacts){
         .switchControl = gUa.switchControlEnabled && gUa.switchControlEnabled(),
         .keyboard = gCoverAttached || gExternalCount > 0,
+        .coverUnknown = !gCoverKnown,
         .loginWindow = atLoginWindow(),
         .locked = gLocked,
         .touchKeyboard = gTouchKeyboard,
@@ -363,20 +376,37 @@ static void setLockScreen(bool on) {
     note("touch keyboard %s the lock screen: %u", on ? "on" : "off", error);
 }
 
+// loginwindow opens the keyboard of the login page by a setting of its own (System Settings, Lock Screen, Accessibility options), which
+// nothing had written here. It follows what was last wanted there, so that the next login page neither lacks the keyboard nor shows it
+// for a moment beside the cover. AssistiveControlType 2 is the keyboard.
+static void rememberForLoginWindow(bool on) {
+    static CFStringRef const kDomain = CFSTR("com.apple.loginwindow"), kKey = CFSTR("accessibilitySettings");
+    id old = CFBridgingRelease(CFPreferencesCopyValue(kKey, kDomain, kCFPreferencesAnyUser, kCFPreferencesCurrentHost));
+    NSMutableDictionary *settings = [old isKindOfClass:NSDictionary.class] ? [old mutableCopy] : [NSMutableDictionary new];
+    [settings addEntriesFromDictionary:on ? @{@"virtualKeyboardOnOff": @YES, @"AssistiveControlType": @2} : @{@"virtualKeyboardOnOff": @NO}];
+    if ([settings isEqual:old]) return;
+    CFPreferencesSetValue(kKey, (__bridge CFDictionaryRef)settings, kDomain, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+    const bool saved = CFPreferencesSynchronize(kDomain, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+    note("the login window's own setting: keyboard %s, saved=%d", on ? "on" : "off", saved);
+}
+
 static void reconcile(const char *trigger) {
     if (!gUa.ready) return;
-    const enum OskState touch = osk_target(facts()).touch;
-    if (touch != OSK_LEAVE) setTouchKeyboard(touch == OSK_ON);
-    if (osk_starts_touch(&gTouchKeyboard, touch == OSK_ON)) startTouchKeyboard();
+    const OskFacts before = facts();
+    const OskTarget wanted = osk_target(before);
+    if (wanted.touch != OSK_LEAVE) setTouchKeyboard(wanted.touch == OSK_ON);
+    if (osk_starts_touch(&gTouchKeyboard, wanted.touch == OSK_ON || osk_wants_touch_app(before))) startTouchKeyboard();
 
     const OskFacts now = facts();
     const OskTarget target = osk_target(now);
     setLockScreen(target.lockScreen);
-    const bool enabled = gUa.isEnabled();
-    if (!osk_switches(&gSystemWanted, target.system, enabled)) return;
-    gUa.setEnabled(!enabled, false, true, true);
-    note("trigger=%s keyboard=%d login=%d locked=%d touch-keyboard=%d -> system keyboard %s, enabled=%d->%d", trigger, now.keyboard,
-         now.loginWindow, now.locked, now.touchKeyboard == OSK_TOUCH_THERE, stateName(target.system), enabled, gUa.isEnabled());
+    if (now.loginWindow && target.system != OSK_LEAVE) rememberForLoginWindow(target.system == OSK_ON);
+    const bool enabled = gUa.isEnabled(), running = systemKeyboardRuns();
+    if (!osk_switches(&gSystemWanted, target.system, enabled, running)) return;
+    gUa.setEnabled(target.system == OSK_ON, false, true, true);
+    note("trigger=%s keyboard=%d login=%d locked=%d touch-keyboard=%d -> system keyboard %s, enabled=%d->%d running=%d->%d", trigger,
+         now.keyboard, now.loginWindow, now.locked, now.touchKeyboard == OSK_TOUCH_THERE, stateName(target.system), enabled,
+         gUa.isEnabled(), running, systemKeyboardRuns());
 }
 
 static void coverInterestCallback(void *ctx, io_service_t service, natural_t messageType, void *argument) {
@@ -390,6 +420,7 @@ static void coverInterestCallback(void *ctx, io_service_t service, natural_t mes
         gCoverInterest = 0;
         gCoverService = 0;
         gCoverAttached = false;
+        gCoverKnown = true;
         if (gRunning) reconcile("cover-terminated");
         return;
     }
@@ -517,6 +548,7 @@ static void hidTerminatedCallback(void *ctx, io_iterator_t iterator) {
 
 static void scanSnapshot(bool verboseProbe) {
     gCoverAttached = false;
+    gCoverKnown = true;
     gExternalCount = 0;
     gTouchKeyboard = OSK_TOUCH_FAILED;
     readLocked();
@@ -534,8 +566,9 @@ static void scanSnapshot(bool verboseProbe) {
         printf("  session: %s\n", atLoginWindow() ? "loginwindow" : "aqua");
         printf("  backend: %s\n", gUa.ready ? gUa.library : gUa.error);
         if (gUa.ready) {
-            printf("  osk: enabled=%d switch-control=%d\n",
+            printf("  osk: enabled=%d running=%d switch-control=%d\n",
                    gUa.isEnabled() ? 1 : 0,
+                   systemKeyboardRuns() ? 1 : 0,
                    (gUa.switchControlEnabled && gUa.switchControlEnabled()) ? 1 : 0);
         }
         printf("  cover: %s %s=%d\n", coverFound ? "found" : "absent", COVER_ATTACH_KEY, gCoverAttached ? 1 : 0);
@@ -642,10 +675,17 @@ int main(int argc, char **argv) {
         readLocked();
 
         gRunning = true;
-        note("started (session=%s cover=%d ext=%u touch-keyboard=%d on-lock=%d locked=%d system-keyboard=%d)",
-             atLoginWindow() ? "loginwindow" : "aqua", gCoverAttached, gExternalCount,
-             gTouchKeyboard == OSK_TOUCH_THERE, gTouchOnLock, gLocked, gUa.isEnabled());
+        note("started (session=%s cover=%s ext=%u touch-keyboard=%d on-lock=%d locked=%d system-keyboard=%d running=%d)",
+             atLoginWindow() ? "loginwindow" : "aqua", !gCoverKnown ? "unknown" : gCoverAttached ? "on" : "off",
+             gExternalCount, gTouchKeyboard == OSK_TOUCH_THERE, gTouchOnLock, gLocked, gUa.isEnabled(), systemKeyboardRuns());
         reconcile("startup");
+        // LiUQINKeyboard publishes the cover state on its HID device when it starts. If it is not there to answer,
+        // there still has to be a way to type.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (gCoverKnown) return;
+            gCoverKnown = true;
+            reconcile("no-answer-about-the-cover");
+        });
         // The distributed center delivers on the main run loop, which also drains the main queue.
         CFRunLoopRun();
     }

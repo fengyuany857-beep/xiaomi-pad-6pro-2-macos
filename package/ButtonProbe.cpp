@@ -263,13 +263,14 @@ void buttonsThread(void *, wait_result_t) {
 #endif
     for (;;) {
         uint32_t mask = pressed();
+        bool lidChanged = false;
         if (hallOk) {
             const int sample = (gHallLid.va[1] & 1u) == 0 ? 1 : 0;
             if (sample != lidCand) {lidCand = sample; lidStable = 0;}
             else if (sample != lidState && ++lidStable >= 3) {   // 150 ms debounce (matches liuqin DTS)
                 lidState = sample;
                 __atomic_store_n(&native_keyboard_lid_closed, (uint32_t)lidState, __ATOMIC_RELEASE);
-                if (&liuqin_touch_lid_changed) liuqin_touch_lid_changed();
+                lidChanged = true;
 #if !defined(XNU_TARGET_OS_OSX) || !XNU_TARGET_OS_OSX
                 const bool blReady = (&native_backlight_stats && native_backlight_stats[0] >= 4);
                 const bool screenOn = blReady ? (native_backlight_stats[2] > 0) : true;
@@ -287,6 +288,11 @@ void buttonsThread(void *, wait_result_t) {
         }
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (hallOk) publishLid(lidState == 1);
+#endif
+        // Tell the touch thread after the power manager has been told: on opening, the display must
+        // be waking and the panel must be back before its TDDI firmware is downloaded again.
+        if (lidChanged) {if (&liuqin_touch_lid_changed) liuqin_touch_lid_changed(); lidChanged = false;}
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
         if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
             if (IOPMrootDomain *root = IOService::getPMRootDomain()) root->requestUserActive(root, "sheng power key");
         }

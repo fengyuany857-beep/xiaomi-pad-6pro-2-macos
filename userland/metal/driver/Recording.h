@@ -37,9 +37,22 @@ struct PassBucket {
 struct PassSample {
     uint32_t width = 0, height = 0, format = 0, groups = 0;
     uint64_t areaPixels = 0, blendPixels = 0, fetchPixels = 0;
+    uint32_t surface = 0, same = 0, reads = 0, writes = 0;
+    uint32_t wholeDraws = 0;
     uint8_t kind = uint8_t(TargetKind::Other);
     uint8_t load = 0, store = 0, full = 0, samples = 1;
 };
+
+// IOSurface IDs are used only within one sampled task. The log contains
+// pass-index masks, never IDs. Different views may share a backing surface.
+static_assert(kMaxTimedPasses <= 32);
+inline uint32_t matchingOutputs(const PassSample *prior, uint32_t count, uint32_t surface) {
+    if (!surface) return 0;
+    uint32_t mask = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        if (prior[i].surface == surface) mask |= 1u << i;
+    return mask;
+}
 
 class Recording {
 public:
@@ -50,6 +63,9 @@ public:
 
     // Sampled pass-level GPU timing (WindowServer only; strictly outside render passes).
     bool wantsPassTiming() const { return _samplePasses; }
+    uint32_t priorOutputs(uint32_t surface) const {
+        return matchingOutputs(_passSamples.get(), _timedPasses, surface);
+    }
     uint32_t beginPassSample(VkCommandBuffer commands, const PassSample &sample);
     void endPassSample(VkCommandBuffer commands, uint32_t slot);
 

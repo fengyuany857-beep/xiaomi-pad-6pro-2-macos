@@ -260,8 +260,27 @@ static void logPassSample(const Recording &recording, uint64_t taskNs, const Rec
                                         loadOpCode(s.load), s.groups, ranked[r].us);
         if (wrote > 0) tpos += std::min<size_t>(size_t(wrote), sizeof topText - tpos - 1);
     }
-    os_log(OS_LOG_DEFAULT, "liuqin-pass task_us=%llu passes=%u timed=%u dropped=%u invalid=%u sum_us=%llu flags=%#llx kinds=%{public}s top=%{public}s",
-           taskNs / 1000, recording.passCount, timed, dropped, invalid, sumUs, recording.tuningFlags, kindsText, topText);
+    // Emit edges for intermediate consumers too, including passes outside the top four.
+    char links[512] = {};
+    size_t used = 0;
+    for (uint32_t i = 0; i < timed; ++i) {
+        const PassSample &s = samples[i];
+        if (!s.surface && !s.reads && !s.writes) continue;
+        const int n = std::snprintf(links + used, sizeof links - used,
+                                    "%s%u:%u:%x:%x:%x:%u/%u:%llu:%llu:%u",
+                                    used ? "," : "", i, unsigned(s.surface != 0), s.same, s.reads, s.writes,
+                                    s.wholeDraws, s.groups, s.blendPixels / 1000ULL, s.fetchPixels / 1000ULL,
+                                    unsigned(s.store));
+        if (n < 0 || size_t(n) >= sizeof links - used) {
+            links[used] = '!';
+            links[used + 1] = 0;
+            break;
+        }
+        used += size_t(n);
+        if (sizeof links - used < 2) break;
+    }
+    os_log(OS_LOG_DEFAULT, "liuqin-pass task_us=%llu passes=%u timed=%u dropped=%u invalid=%u sum_us=%llu flags=%#llx kinds=%{public}s top=%{public}s links=%{public}s",
+           taskNs / 1000, recording.passCount, timed, dropped, invalid, sumUs, recording.tuningFlags, kindsText, topText, links);
 }
 
 Recording::Times Recording::finish(bool ran) {

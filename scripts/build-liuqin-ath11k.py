@@ -422,9 +422,9 @@ static bool pong_eapol_to_ethernet(struct sk_buff *skb)
     (gen / 'reg.c').write_text(reg_src.replace(reg_old, ''))
 
     # Hooks into the sources as prepared above, and what they call: AWDL, the peer-to-peer link of AirDrop (*.inc), then the radio's
-    # restart after its firmware died (PongRecovery.c).
-    additions = [device / 'drivers/LiuqinWifi/ath11k' / name for name in ('awdl', 'recovery')]
-    for hooks in (additions[0] / 'ath11k-awdl.patch', additions[1] / 'ath11k-recovery.patch'):
+    # restart after its firmware died (PongRecovery.c), then the frames its reorder unit refuses (*.inc).
+    additions = [device / 'drivers/LiuqinWifi/ath11k' / name for name in ('awdl', 'recovery', 'reorder')]
+    for hooks in (additions[0] / 'ath11k-awdl.patch', additions[1] / 'ath11k-recovery.patch', additions[2] / 'ath11k-reorder.patch'):
         for name in re.findall(r'^\+\+\+ b/(\S+)$', hooks.read_text(), re.M):
             content = (gen / name).read_text()
             (gen / name).unlink()

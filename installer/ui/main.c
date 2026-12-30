@@ -5,7 +5,8 @@
  * Without --headless it draws on /dev/fb0 and reads touch from evdev. With --headless it renders
  * into memory and also takes test lines on stdin: {"tap":[x,y]}, {"press":[x,y]}, {"move":[x,y]}, {"release":1},
  * {"tap":"label"}, {"press":"label"}, {"where":"label"} (answers {"x":...,"y":...}),
- * {"wait":ms} and {"shot":"file.ppm"}; time then advances only through them. */
+ * {"input":"text"} (puts text into the page's text field), {"wait":ms} and {"shot":"file.ppm"};
+ * time then advances only through them. */
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -115,6 +116,10 @@ static int test_line(cJSON *j)
         ui_locate(v->valuestring, &at);
         printf("{\"x\":%d,\"y\":%d}\n", (int)at.x, (int)at.y);
         fflush(stdout);
+    } else if ((v = cJSON_GetObjectItem(j, "input"))) {
+        if (!cJSON_IsString(v))
+            return 0;
+        ui_input(v->valuestring);
     } else if ((v = cJSON_GetObjectItem(j, "wait"))) {
         advance((uint32_t)v->valueint);
     } else if ((v = cJSON_GetObjectItem(j, "shot"))) {

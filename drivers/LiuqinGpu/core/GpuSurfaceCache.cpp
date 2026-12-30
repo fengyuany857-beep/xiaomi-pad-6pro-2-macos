@@ -56,6 +56,14 @@ void done(void *surface,void *watch)
 }
 }
 
+/* For the display driver, before it looks at a frame with the CPU: the compositor hands a frame over while the GPU still draws it. False: the GPU
+ * was not done with it after so many milliseconds. */
+extern "C" bool liuqin_gpu_surface_ready(const void *surface,uint32_t milliseconds)
+{
+    GpuRun run{};
+    return !gDevice || !gDevice->waitSurface(surface,a830Now()+a830NsToAbs(uint64_t(milliseconds)*1000000),&run);
+}
+
 void GpuSurfaceCachesStart(GpuDevice *device,void *accelerator,GpuServices *services)
 {
     gDevice=device;gAccelerator=accelerator;

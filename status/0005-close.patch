@@ -1,0 +1,250 @@
+liuqin: the panel closes with a button, and with a finger beside it
+
+A cross in the panel's corner. A finger on the desktop or in another application's window closes the panel as well: AppKit gives a
+finger to gesture recognizers and not to the event queue, so a transient popover does not hear of one in another process.
++[NSEvent addBackgroundTouchMonitorWithHandler:], which the touch keyboard uses too (userland/osk/TouchKeyboard.m), does. A click
+elsewhere closes it also while the app is not active.
+
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index 0dbdaa2..2a7b565 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+ "header.more.tip" = "More Options";
++"header.close.tip" = "Close";
+ "panel.empty.hint" = "All modules hidden — click sliders above to enable";
+ "panel.expand.more" = "Show All Parameters";
+ "panel.expand.less" = "Hide Parameters";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index d820274..42c180d 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+ "header.more.tip" = "更多选项";
++"header.close.tip" = "关闭";
+ "panel.empty.hint" = "已隐藏全部模块，点击右上角滑块开启";
+ "panel.expand.more" = "展开全部参数";
+ "panel.expand.less" = "收起详细参数";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index 206776c..f3c8a6a 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -1,5 +1,6 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+ "header.more.tip" = "更多選項";
++"header.close.tip" = "關閉";
+ "panel.empty.hint" = "已隱藏全部模組，點擊右上角滑桿開啟";
+ "panel.expand.more" = "展開全部參數";
+ "panel.expand.less" = "收合詳細參數";
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 5614261..002c99f 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -18,6 +18,8 @@ enum {
+     kTitleX = 30,
+     kHeaderTop = 12,
+     kContentTop = 60,
++    kHeaderButton = 30,
++    kHeaderButtonGap = 4,
+     kRowPitch = 17,
+     kListBottom = 4,
+     kTileHeight = 88,
+@@ -1019,6 +1021,7 @@ static const ErhaiFlagBox kPanelBoxes[] = {
+     ErhaiPillView *_versionPill;
+     NSTextField *_macOSField;
+     ErhaiCircleIconButton *_moreBtn;
++    ErhaiCircleIconButton *_closeBtn;
+ 
+     ErhaiFlippedView *_dashboardGroup;
+     ErhaiBentoCardView *_emptyHintCard;
+@@ -1213,18 +1216,27 @@ static NSTextField *addLabel(NSView *parent, NSFont *font, NSColor *color, NSTex
+     _macOSField = addLabel(_headerRow, bodyFont(), [NSColor secondaryLabelColor], NSTextAlignmentLeft, NSZeroRect);
+     _macOSField.stringValue = _model.macOSLabel;
+ 
+-    _moreBtn = [[ErhaiCircleIconButton alloc] initWithFrame:NSMakeRect(kInnerWidth - 26.0, 6.0, 26.0, 26.0)
++    NSRect corner = NSMakeRect(kInnerWidth - kHeaderButton, 4.0, kHeaderButton, kHeaderButton);
++    _moreBtn = [[ErhaiCircleIconButton alloc] initWithFrame:NSOffsetRect(corner, -(kHeaderButton + kHeaderButtonGap), 0.0)
+                                                  symbolName:@"ellipsis.circle"
+-                                                  pointSize:13.5];
++                                                  pointSize:14.5];
+     _moreBtn.toolTip = L(@"header.more.tip");
+     _moreBtn.onAction = ^(NSView *sender) { [weakSelf.delegate popoverRequestShowMoreMenuFromView:sender]; };
+     [_headerRow addSubview:_moreBtn];
++
++    _closeBtn = [[ErhaiCircleIconButton alloc] initWithFrame:corner symbolName:@"xmark.circle" pointSize:14.5];
++    _closeBtn.toolTip = L(@"header.close.tip");
++    _closeBtn.onAction = ^(NSView *sender) {
++        (void)sender;
++        [weakSelf.owningPopover performClose:nil];
++    };
++    [_headerRow addSubview:_closeBtn];
+ }
+ 
+ - (void)layoutHeader {
+     _titleLabel.frame = NSMakeRect(44.0, 1.0, labelWidth(_titleLabel, _titleLabel.stringValue), 18.0);
+     CGFloat pillX = NSMaxX(_titleLabel.frame) + 6.0;
+-    _versionPill.frame = NSMakeRect(pillX, 2.0, MIN(_versionPill.fittedWidth, kInnerWidth - 34.0 - pillX), 16.0);
++    _versionPill.frame = NSMakeRect(pillX, 2.0, MIN(_versionPill.fittedWidth, NSMinX(_moreBtn.frame) - 8.0 - pillX), 16.0);
+     _macOSField.frame = NSMakeRect(44.0, 20.0, labelWidth(_macOSField, _macOSField.stringValue), 16.0);
+ }
+ 
+diff --git a/src/main.m b/src/main.m
+index 8b41e11..505a6ca 100644
+--- a/src/main.m
++++ b/src/main.m
+@@ -18,8 +18,15 @@
+ #include <time.h>
+ 
+ static void limitedPowerCallback(void *context);
++
+ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+ 
++// Of AppKit, on a macOS that knows touch screens: tells when a finger comes down in another process. AppKit gives fingers to
++// gesture recognizers, not to the event queue, so neither a transient popover nor a global event monitor hears of that one.
++@interface NSEvent (ErhaiBackgroundTouch)
+++ (id)addBackgroundTouchMonitorWithHandler:(void (^)(void))handler;
++@end
++
+ @interface ErhaiStatusApp : NSObject <NSApplicationDelegate, NSPopoverDelegate, ErhaiStatusPopoverDelegate>
+ @property (nonatomic, strong) NSStatusItem *statusItem;
+ @property (nonatomic, strong) NSPopover *popover;
+@@ -64,7 +71,11 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     BOOL _popoverOpen;
+     BOOL _screenAsleep;
+     BOOL _sessionActive;
++    uint64_t _lastPopoverOpenTick;
+     uint64_t _lastPopoverCloseTick;
++    BOOL _closedByTouch;
++    id _touchMonitor;
++    id _clickMonitor;
+     NSTimer *_launchOpenTimer;
+     unsigned _launchOpenStepsLeft;
+     NSTimer *_idleTimer;
+@@ -692,9 +703,11 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     if (self.popover.shown) {
+         [self.popover performClose:nil];
+     } else {
++        // The press on the status item that has just closed the panel does not open it again. A finger's click comes only
++        // when it lifts, and is none any more after the double click interval.
+         uint64_t nowTick = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+-        if (_lastPopoverCloseTick > 0 && nowTick >= _lastPopoverCloseTick &&
+-            (nowTick - _lastPopoverCloseTick) < 150000000ULL) {
++        uint64_t samePress = _closedByTouch ? (uint64_t)((NSEvent.doubleClickInterval + 0.1) * NSEC_PER_SEC) : 150000000ULL;
++        if (_lastPopoverCloseTick > 0 && nowTick >= _lastPopoverCloseTick && (nowTick - _lastPopoverCloseTick) < samePress) {
+             return;
+         }
+         [NSApp activateIgnoringOtherApps:YES];
+@@ -702,9 +715,45 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     }
+ }
+ 
++// A press in another process closes the panel. AppKit does that for a transient popover too, but for a click only while the
++// app is active, and not for a finger.
++- (void)watchOutside {
++    if (self.popover.behavior != NSPopoverBehaviorTransient) return;
++    __weak typeof(self) weakSelf = self;
++    // Stays for good, as nothing says how to remove it; while the panel is closed pressedOutside: does nothing.
++    if (!_touchMonitor && [NSEvent respondsToSelector:@selector(addBackgroundTouchMonitorWithHandler:)]) {
++        _touchMonitor = [NSEvent addBackgroundTouchMonitorWithHandler:^{
++            dispatch_async(dispatch_get_main_queue(), ^{
++                [weakSelf pressedOutside:YES];
++            });
++        }];
++    }
++    if (!_clickMonitor) {
++        _clickMonitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown |
++                                                                       NSEventMaskOtherMouseDown
++                                                               handler:^(NSEvent *event) {
++            (void)event;
++            [weakSelf pressedOutside:NO];
++        }];
++    }
++}
++
++- (void)pressedOutside:(BOOL)touch {
++    if (!_popoverOpen || !self.popover.shown || self.popover.behavior != NSPopoverBehaviorTransient) return;
++    uint64_t nowTick = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    // Word of the press that has just opened the panel.
++    if (nowTick - _lastPopoverOpenTick < 300000000ULL) return;
++    _closedByTouch = touch;
++    _lastPopoverCloseTick = nowTick;
++    [self.popover performClose:nil];
++}
++
+ - (void)popoverWillShow:(NSNotification *)notification {
+     (void)notification;
+     _popoverOpen = YES;
++    _lastPopoverOpenTick = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    _closedByTouch = NO;
++    [self watchOutside];
+     [_popoverController updateMaxHeightForScreen:self.statusItem.button.window.screen ?: [NSScreen mainScreen]];
+     for (ErhaiControl *control in _controls) [control refresh];
+     [self sampleAllForPanel];
+@@ -720,6 +769,8 @@ static void *kAppearanceKVOContext = &kAppearanceKVOContext;
+     (void)notification;
+     _popoverOpen = NO;
+     _lastPopoverCloseTick = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    if (_clickMonitor) [NSEvent removeMonitor:_clickMonitor];
++    _clickMonitor = nil;
+     if (_popoverController.isCustomizeMode) {
+         _popoverController.customizeMode = NO;
+     }
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index 13b673c..0e0097f 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -178,7 +178,10 @@ static void testLayout(ErhaiProfile *profile) {
+ 
+         NSView *title = [c valueForKey:@"titleLabel"], *version = [c valueForKey:@"versionPill"];
+         NSView *os = [c valueForKey:@"macOSField"];
+-        NSView *more = [c valueForKey:@"moreBtn"];
++        NSView *more = [c valueForKey:@"moreBtn"], *close = [c valueForKey:@"closeBtn"];
++        assert(NSEqualSizes(more.frame.size, close.frame.size) && NSMinX(close.frame) > NSMaxX(more.frame));
++        assert(NSMaxX(close.frame) == 336.0);
++        assertInside(close, [c valueForKey:@"headerRow"]);
+         assert(NSMinX(version.frame) > NSMaxX(title.frame) && NSMaxX(version.frame) < NSMinX(more.frame));
+         assert(NSMaxX(os.frame) < NSMinX(more.frame));
+     }
+@@ -342,6 +345,32 @@ static void testMaxHeightAndScroll(ErhaiProfile *profile) {
+     assert(standalone.snapshotPNG.length > 0);
+ }
+ 
++@interface CountingPopover : NSPopover
++@property (nonatomic) unsigned closed;
++@end
++
++@implementation CountingPopover
++- (void)performClose:(id)sender {
++    (void)sender;
++    self.closed += 1;
++}
++@end
++
++// The button in the corner closes the popover, of the dashboard and while customizing.
++static void testClose(ErhaiProfile *profile) {
++    ErhaiStatusPopoverController *c = panel(profile, NO);
++    CountingPopover *popover = [[CountingPopover alloc] init];
++    popover.contentViewController = c;
++    c.owningPopover = popover;
++    NSView *button = [c valueForKey:@"closeBtn"];
++    void (^press)(NSView *) = [button valueForKey:@"onAction"];
++    press(button);
++    c.customizeMode = YES;
++    assert(!button.hiddenOrHasHiddenAncestor);
++    press(button);
++    assert(popover.closed == 2);
++}
++
+ int main(void) {
+     @autoreleasepool {
+         [NSApplication sharedApplication];
+@@ -398,6 +427,7 @@ int main(void) {
+         testLayout(profile);
+         testLevels(profile);
+         testMaxHeightAndScroll(profile);
++        testClose(profile);
+     }
+     return 0;
+ }

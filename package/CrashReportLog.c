@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Only in a start with the kernel log on the cable (usb=4): the crash reports macOS wrote on the data volume, in short, into that log.
-// The system says there only that a process ended; why is in the report. Read only. Each report is named once; the excerpt
+// The system says there only that a process ended; why is in the report. The same for its reports of programs that used too much of the
+// processors (.diag). Read only. Each report is named once; the excerpt
 // (CrashReportText.h) is of the newest one of a program. The first look comes when the desktop is there, 100 s after the start.
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -68,10 +69,17 @@ static void addHome(struct state *s, uint32_t unused, const struct dirent *d)
     strlcpy(s->homes[s->homeCount++], d->d_name, sizeof s->homes[0]);
 }
 
+static int isResource(const char *name)
+{
+    const size_t n = strnlen(name, NameSize);
+    return n > 5 && !strncmp(name + n - 5, ".diag", 5);
+}
+
 static void addReport(struct state *s, uint32_t home, const struct dirent *d)
 {
     const size_t n = d->d_namlen;
-    if (d->d_type != DT_REG || n < 5 || n >= NameSize || strncmp(d->d_name + n - 4, ".ips", 4) || s->count >= MaxReports) return;
+    if (d->d_type != DT_REG || n < 6 || n >= NameSize || s->count >= MaxReports) return;
+    if (strncmp(d->d_name + n - 4, ".ips", 4) && strncmp(d->d_name + n - 5, ".diag", 5)) return;
     for (uint32_t i = 0; i < s->count; ++i)
         if (s->report[i].home == home && !strncmp(s->report[i].name, d->d_name, NameSize)) return;
     struct report *r = &s->report[s->count++];
@@ -79,11 +87,11 @@ static void addReport(struct state *s, uint32_t home, const struct dirent *d)
     r->home = home;
 }
 
-// "Safari-2026-12-26-150640.ips": the length of the program's name.
+// "Safari-2026-12-26-150640.ips", "audiomxd_2026-12-26-150640_name.cpu_resource.diag": the length of the program's name.
 static size_t program(const char *name)
 {
     size_t n = 0;
-    while (name[n] && !(name[n] == '-' && name[n + 1] == '2' && name[n + 2] == '0')) ++n;
+    while (name[n] && !((name[n] == '-' || name[n] == '_') && name[n + 1] == '2' && name[n + 2] == '0')) ++n;
     return n;
 }
 
@@ -108,7 +116,7 @@ static void show(struct state *s, const struct report *r)
     if (text) error = vn_rdwr(UIO_READ, file, text, ReadSize, 0, UIO_SYSSPACE, IO_NOAUTH, vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
     if (text && !error && resid >= 0 && resid < ReadSize) {
         IOLog("LIUQIN REPORT: ---- %s (%d bytes)\n", r->name, ReadSize - resid);
-        crash_report_excerpt(text, (size_t)(ReadSize - resid), line, NULL);
+        (isResource(r->name) ? resource_report_excerpt : crash_report_excerpt)(text, (size_t)(ReadSize - resid), line, NULL);
     } else {
         IOLog("LIUQIN REPORT: %s: not read (%d)\n", r->name, error);
     }

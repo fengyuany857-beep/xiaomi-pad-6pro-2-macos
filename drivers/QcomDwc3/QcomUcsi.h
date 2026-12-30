@@ -7,7 +7,8 @@
  *   - Strict UCSI 6.5.4 separate ACK_CC (bit 17) and ACK_CI (bit 16)
  *   - UCSI 6.5.2 CANCEL on unexpected CCI_BUSY (non-PPM_RESET commands)
  *   - Async IND_READ stale CC cleanup (kUcsiAckStaleCc)
- *   - SET_UOR(DFP/Host) role swap for Xiaomi MiPPS SVID discovery
+ *   - SET_UOR(DFP/Host) role swap for Xiaomi MiPPS SVID discovery; it talks to the other side, so BUSY is waited out there, and what the
+ *     port manager says about a refusal (GET_ERROR_STATUS) is kept
  * No I/O and no waits: the owner hands in each message and tick, and sends what
  * comes back in out. */
 #ifndef QCOM_UCSI_H
@@ -50,7 +51,8 @@ static const uint64_t
     kUcsiStatus = 0x12ull | (1ull << 16),
     kUcsiAckCommand = 0x04ull | (1ull << 17),
     kUcsiAckChange = 0x04ull | (1ull << 16),
-    kUcsiDataHost = 0x09ull | (1ull << 16) | (1ull << 23) | (1ull << 25);
+    kUcsiDataHost = 0x09ull | (1ull << 16) | (1ull << 23) | (1ull << 25),
+    kUcsiGetError = 0x13ull | (1ull << 16);
 
 enum QcomUcsiState {
     kUcsiIdleOff,
@@ -79,7 +81,10 @@ enum QcomUcsiState {
     kUcsiIndRead,
     kUcsiAckStaleCc,
     kUcsiCancelling,
-    kUcsiAckCancel
+    kUcsiAckCancel,
+    /* why the port manager refused the data role */
+    kUcsiAskError,
+    kUcsiAckError
 };
 enum {kUcsiPartnerDfp = 1, kUcsiPartnerUfp = 2, kUcsiPartnerCableUfp = 4};
 enum {kUcsiPwrOpModePd = 3};
@@ -90,6 +95,7 @@ struct QcomUcsi {
     int change_pending, change_read;   /* connector change latched; status read and awaiting ACK_CI */
     int connected, partner, usb, status_valid;   /* latest GET_CONNECTOR_STATUS */
     int data_host_requested, data_host_error, connect_change_latched;
+    uint32_t role_asked, role_busy, role_why;   /* SET_UOR: how often sent, how often BUSY was read, the last error status (bit 31: cancelled, bit 29: not sent to a computer) */
     /* SharkyWoA UCSI 1.2/2.0 metadata & recovery tracking */
     uint8_t num_connectors, init_conn_idx, active_conn, pending_conn_change;
     uint16_t features;
@@ -178,8 +184,8 @@ static inline uint32_t ucsi_after_cancel_or_err(struct QcomUcsi *u, int state, u
         u->ntfy_mask = ucsi_supported_ntfy(u->version, u->features);
         return ucsi_command(u, kUcsiEnabling, out, 0x05ull | u->ntfy_mask);
     case kUcsiSetDataHost:
-        u->data_host_error = 1;
-        u->state = kUcsiReady; u->polling = 0; return 0;
+        u->data_host_error = 1; u->role_why = 1u << 31; u->active_conn = 1;
+        return ucsi_command(u, kUcsiAskStatus, out, kUcsiStatus);
     case kUcsiAskStatus:
         if (u->pending_conn_change) {
             u->pending_conn_change = 0;
@@ -208,6 +214,9 @@ static inline uint32_t ucsi_advance(struct QcomUcsi *u, uint8_t *out, const uint
         if (u->state == kUcsiPostEnableRead || u->state == kUcsiIndRead) {
             u->state = kUcsiReady; u->polling = 0; return 0;
         }
+        /* The swap is an exchange with the other side and takes longer than any other command: read on until it is done (ucsi_tick
+         * cancels it after kUcsiPollsPerCommand). */
+        if (u->state == kUcsiSetDataHost) {u->role_busy++; u->polling = 1; return 0;}
         if (u->state != kUcsiResetting && u->state != kUcsiFirstRead && u->state != kUcsiReady &&
             u->state != kUcsiCancelling && u->state != kUcsiAckCancel) {
             return ucsi_busy_cancel(u, out);
@@ -401,7 +410,19 @@ static inline uint32_t ucsi_advance(struct QcomUcsi *u, uint8_t *out, const uint
         break;
     case kUcsiAckDataHost:
         if (cci & kUcsiCciAckComplete) {
-            if (u->data_host_error) {u->state = kUcsiReady; u->polling = 0; return 0;}
+            if (u->data_host_error) return ucsi_command(u, kUcsiAskError, out, kUcsiGetError);
+            u->active_conn = 1;
+            return ucsi_command(u, kUcsiAskStatus, out, kUcsiStatus);
+        }
+        break;
+    case kUcsiAskError:
+        if (cci & (kUcsiCciCommandComplete | kUcsiCciError | kUcsiCciNotSupported)) {
+            u->role_why = cci & (kUcsiCciError | kUcsiCciNotSupported) ? 1u << 30 : ucsi_get16(mi);
+            return ucsi_command(u, kUcsiAckError, out, kUcsiAckCommand);
+        }
+        break;
+    case kUcsiAckError:
+        if (cci & kUcsiCciAckComplete) {   /* and what the port is now */
             u->active_conn = 1;
             return ucsi_command(u, kUcsiAskStatus, out, kUcsiStatus);
         }
@@ -430,17 +451,30 @@ static inline uint32_t ucsi_receive(struct QcomUcsi *u, const uint8_t *data, uin
 /* Every kUcsiPollMs while polling is set. Returns the bytes to send. */
 static inline uint32_t ucsi_tick(struct QcomUcsi *u, uint8_t *out) {
     if (!u->polling) return 0;
-    if (++u->polls > kUcsiPollsPerCommand) {u->state = kUcsiFailed; u->polling = 0; return 0;}
+    if (++u->polls > kUcsiPollsPerCommand) {
+        if (u->state == kUcsiSetDataHost) return ucsi_busy_cancel(u, out);   /* the other side does not answer; the port goes on */
+        u->state = kUcsiFailed; u->polling = 0; return 0;
+    }
     u->polling = 0;
     return ucsi_read_request(out);
 }
 /* MiPPS authentication uses the host data role. SET_UOR leaves the power role
- * and the firmware's PD/PPS contract unchanged. */
+ * and the firmware's PD/PPS contract unchanged. Sent once until ucsi_data_host_again, as soon as the port shows a PD contract with a
+ * source that is the host; before that and after it the port's status is asked for again. A computer, which says in its offer that it
+ * speaks USB, keeps its role: the connection to it would end. */
 static inline uint32_t ucsi_request_data_host(struct QcomUcsi *u, uint8_t *out) {
-    if (u->state != kUcsiReady || !u->connected || u->data_host_requested || u->data_host_error ||
-        u->power_op_mode != kUcsiPwrOpModePd || u->partner != kUcsiPartnerDfp) return 0;
-    u->data_host_requested = 1;
+    if (u->state != kUcsiReady || !u->connected || u->data_host_error || u->partner == kUcsiPartnerUfp) return 0;
+    if (u->data_host_requested || u->power_op_mode != kUcsiPwrOpModePd || u->partner != kUcsiPartnerDfp) {
+        u->active_conn = 1;
+        return ucsi_command(u, kUcsiAskStatus, out, kUcsiStatus);
+    }
+    if (u->usb) {u->data_host_error = 1; u->role_why = 1u << 29; return 0;}
+    u->data_host_requested = 1; u->role_asked++; u->role_why = 0;
     return ucsi_command(u, kUcsiSetDataHost, out, kUcsiDataHost);
+}
+/* Another try at the handshake: a refusal of the last one no longer counts. */
+static inline void ucsi_data_host_again(struct QcomUcsi *u) {
+    if (u->state != kUcsiSetDataHost && u->state != kUcsiAckDataHost) u->data_host_requested = u->data_host_error = 0;
 }
 static inline int ucsi_data_host(const struct QcomUcsi *u) {
     if (u->state == kUcsiFailed || u->data_host_error) return -95;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Host regressions for 0.1.14 (P6): tuning flags, pass bucket/timing accounting,
-Mesa patch series integrity, composition log parsing, and 0.1.14 version consistency."""
+"""Host regressions for 0.1.15 (P6): tuning flags, pass bucket/timing accounting,
+Mesa patch series integrity, composition log parsing, and 0.1.15 version consistency."""
 from pathlib import Path
 import os
 import subprocess
@@ -71,14 +71,14 @@ with tempfile.TemporaryDirectory() as directory:
                     '-x', 'c++', '-', '-o', binary], input=probe, text=True, check=True)
     subprocess.run([binary], check=True)
 
-# 2. Verify active 0.1.14 version consistency across build/OTA/verify scripts
-assert "VERSION = '0.1.14'" in (root / 'ci/charge-test/ota.py').read_text()
-assert "BRANCH = 'p6/liuqin-' + VERSION" in (root / 'ci/charge-test/ota.py').read_text()
-assert "VERSION = '0.1.14'" in (root / 'ci/charge-test/verify-macos-build.py').read_text()
-assert 'pack/0.1.14/pack.json' in (root / 'ci/charge-test/fetch-pack-artifact.py').read_text()
+# 2. Verify active 0.1.15 version consistency across build/OTA/verify scripts
+assert "VERSION = '0.1.15'" in (root / 'ci/charge-test/ota.py').read_text()
+assert "BRANCH = 'p7/liuqin-' + VERSION" in (root / 'ci/charge-test/ota.py').read_text()
+assert "VERSION = '0.1.15'" in (root / 'ci/charge-test/verify-macos-build.py').read_text()
+assert 'pack/0.1.15/pack.json' in (root / 'ci/charge-test/fetch-pack-artifact.py').read_text()
 cm = (root / 'codemagic.yaml').read_text()
-assert "pattern: 'p6/liuqin-0.1.14'" in cm
-assert 'pack/0.1.14' in cm
+assert "pattern: 'p7/liuqin-0.1.15'" in cm
+assert 'pack/0.1.15' in cm
 assert "b'liuqin-buckets n=120'" in cm
 assert "b'liuqin-pass task_us='" in cm
 assert "b'org.unixnu.liuqin.metal'" in cm
@@ -149,8 +149,17 @@ int main() {
     PassSample samples[5] = {};
     samples[0] = {.width = 2880, .height = 1800, .format = 80, .groups = 8, .kind = uint8_t(TargetKind::SurfLin), .load = MTLLoadActionLoad};
     samples[1] = {.width = 1440, .height = 900,  .format = 80, .groups = 2, .kind = uint8_t(TargetKind::PrivPfv), .load = MTLLoadActionClear};
+    samples[0].surface = 234567;
+    samples[0].wholeDraws = 3;
+    samples[1].reads = matchingOutputs(samples, 1, 234567);
+    samples[2].surface = 234567;
+    assert(matchingOutputs(samples, 3, 234567) == 5);
+    assert(matchingOutputs(samples, 3, 0) == 0);
+    assert(matchingOutputs(samples, 3, 999) == 0);
     logPassSample(rec, 6000000ULL, ticks, 5, 2, samples);
     assert(g_last_log.find("task_us=6000 passes=7 timed=5 dropped=2 invalid=3 sum_us=5000 flags=0x4") != std::string::npos);
+    assert(g_last_log.find("links=0:1:0:0:0:3/8:0:0:0,1:0:0:1:0:0/2:0:0:0") != std::string::npos);
+    assert(g_last_log.find("234567") == std::string::npos);
     assert(g_last_log.find("surf_lin:4000/1") != std::string::npos);
     assert(g_last_log.find("priv_pfv:1000/1") != std::string::npos);
     assert(g_last_log.find("top=#0:surf_lin:2880x1800:80:L:g8:4000,#1:priv_pfv:1440x900:80:C:g2:1000") != std::string::npos);
@@ -195,4 +204,4 @@ with tempfile.TemporaryDirectory() as tmp:
     mixed = subprocess.run([*command, '0'], capture_output=True, text=True)
     assert mixed.returncode and 'Mixed P6' in mixed.stderr
 
-print('P6 tuning flags, pass buckets, sampled pass timing, Mesa patches and 0.1.14 config: PASS')
+print('P6 tuning flags, pass buckets, sampled pass timing, Mesa patches and 0.1.15 config: PASS')

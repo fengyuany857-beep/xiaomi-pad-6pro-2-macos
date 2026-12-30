@@ -2,7 +2,7 @@
 /* The installer's pages. What they say and what follows comes from installer/tablet/setup.py, one JSON object per line:
  *   {"page":"list","title","text","note","status","back":true,"items":[{"id","title","text","kind":"main|danger|plain","bars":0-4,"lock":true}]}
  *   {"page":"share","title","text","button","total","value","least","most","taken"}     how Android and macOS share the storage, in GB
- *   {"page":"type","title","text","button","least","value"}                             a password, or an address
+ *   {"page":"type","title","text","button","least","value","mask"}                      a password, or an address
  *   {"page":"work","title","text","percent","steps":[...],"step":n,"stop":true}         what is being done
  * The answer is one line: {"id":...}, {"value":...}, {"text":...}, {"id":"back"} or {"id":"stop"}. */
 #include <stdio.h>
@@ -23,7 +23,7 @@ static lv_font_t *title_font, *large_font, *text_font, *small_font;
 static lv_obj_t *page, *bar, *percent, *detail;
 static lv_obj_t *mac_part, *droid_part, *mac_size, *droid_size, *handle, *input, *go;
 static char *work_key;
-static int total, taken, least, most, value, step_size;
+static int total, taken, least, most, value, step_size, android_least = 16;
 
 static const char *str(const cJSON *j, const char *name)
 {
@@ -203,6 +203,9 @@ static void set_share(int v)
 {
     v = (v + step_size / 2) / step_size * step_size;
     value = v < least ? least : v > most ? most : v;
+    /* Android needs at least 16 GB: in between, the slider snaps to 0 or 16 GB. */
+    if (value > 0 && value < android_least)
+        value = android_least <= most && value * 2 >= android_least ? android_least : 0;
     draw_share();
 }
 
@@ -232,6 +235,7 @@ static void share_page(const cJSON *j)
 {
     lv_obj_t *column = frame(j);
     total = num(j, "total"), taken = num(j, "taken"), least = num(j, "least"), most = num(j, "most"), step_size = 1;
+    android_least = num(j, "android_least") > 0 ? num(j, "android_least") : 16;
     if (total < 1)
         total = 1;
     lv_obj_t *names = box(column, COLUMN, 250, BG, 0);
@@ -256,20 +260,20 @@ static void share_page(const cJSON *j)
     lv_obj_remove_flag(mac_part, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(handle, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_t *row = box(column, COLUMN, 144, BG, 0);
-    static const int sizes[] = {16, 32, 64, 128};
+    static const int sizes[] = {0, 16, 32, 64, 128};
     int x = 0;
-    for (unsigned i = 0; i < 4; i++) {
+    for (unsigned i = 0; i < 5; i++) {
         if (sizes[i] < least || sizes[i] > most)
             continue;
         char text[24];
         snprintf(text, sizeof text, "%d GB", sizes[i]);
-        lv_obj_t *b = box(row, 280, 116, CARD, 58);
+        lv_obj_t *b = box(row, 250, 116, CARD, 58);
         lv_obj_set_pos(b, x, 14);
         lv_obj_center(label(b, text, text_font, FG));
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_style_bg_color(b, PRESSED, LV_STATE_PRESSED);
         lv_obj_add_event_cb(b, preset, LV_EVENT_CLICKED, (void *)(intptr_t)sizes[i]);
-        x += 310;
+        x += 262;
     }
     lv_obj_t *b = button(row, str(j, "button"));
     lv_obj_align(b, LV_ALIGN_RIGHT_MID, 0, 0);
@@ -321,6 +325,10 @@ static void type_page(const cJSON *j)
     lv_obj_set_style_border_color(input, ACCENT, LV_PART_CURSOR | LV_STATE_FOCUSED);
     lv_textarea_set_one_line(input, true);
     lv_textarea_set_max_length(input, 63);
+    if (yes(j, "mask")) {
+        lv_textarea_set_password_mode(input, true);
+        lv_textarea_set_password_bullet(input, "•");
+    }
     lv_textarea_set_text(input, str(j, "value"));
     lv_obj_add_state(input, LV_STATE_FOCUSED);
     go = button(row, str(j, "button"));
@@ -432,6 +440,12 @@ static lv_obj_t *find(lv_obj_t *o, const char *text)
             return found;
     }
     return NULL;
+}
+
+void ui_input(const char *text)
+{
+    if (input)
+        lv_textarea_set_text(input, text);
 }
 
 int ui_locate(const char *text, lv_point_t *at)

@@ -2,11 +2,14 @@
 """The boot image of this tablet: the start page, macOS with this tablet's number and data seed, Android's own kernel, and this installer.
 
 PACK is the folder scripts/make-installer-pack.py wrote. It has no Apple file as such: the payload is the difference to Apple's own kernel,
-which is read from Apple's server like the system is."""
+which is read from Apple's server like the system is. Beside the build it was made from it can hold those for other sizes of memory, each as
+the difference to the first (scripts/make-installer-pack.py --add-to)."""
 import hashlib
 import json
 import os
+import re
 import secrets
+import struct
 import subprocess
 import tempfile
 import zlib
@@ -19,6 +22,8 @@ from disk import Refused, need
 
 BOOT_BYTES = start_image.PARTITION
 NONE = 2      # the placeholder for the device number in the pack
+TOUCH = 'novatek/liuqin/novatek_nt36532_m81_fw_{}.bin'      # the touch firmware's file for Linux, by touch-fw=
+TOUCH_NAMES = ('csot', 'tm')
 
 
 class Pack:
@@ -26,6 +31,16 @@ class Pack:
         self.folder = Path(folder)
         self.info = json.loads((self.folder / 'pack.json').read_text())
         self.version, self.system, self.seeds = self.info['version'], self.info['system'], self.folder / 'seed'
+        self.memory = self.info['memory']      # GB; choose() takes another build
+        self.models = models_of(self.info)
+
+    def choose(self, memory):
+        need(memory in self.models['memory'], f'the installer has no build for {memory} GB of memory')
+        self.memory = memory
+
+    def part(self, name):
+        """A file of the build for the chosen memory."""
+        return self.file(name if self.memory == self.info['memory'] else f'memory-{self.memory}/{name}')
 
     def file(self, name):
         data = (self.folder / name).read_bytes()
@@ -34,8 +49,11 @@ class Pack:
 
     def ready(self):
         """Everything is there and as it was built; asked before anything is written."""
-        need({'front.bin', 'tail.dtb', 'page.bin', 'start.bin', 'payload.zst', 'manifest.bin', 'linux.gz', 'installer.dtb'} <= self.info['files'].keys(),
-             'the installer is not complete')
+        build = {'front.bin', 'tail.dtb', 'page.bin', 'payload.zst'}
+        wanted = {'start.bin', 'manifest.bin', 'linux.gz', 'installer.dtb', 'touch-0.bin', 'touch-1.bin'} | build
+        for memory in self.info.get('variants', {}):
+            wanted |= {f'memory-{memory}/{name}' for name in build}
+        need(wanted <= self.info['files'].keys(), 'the installer is not complete')
         for name in self.info['files']:
             self.file(name)
 
@@ -50,23 +68,59 @@ class Pack:
         kernel = apple.kernelcache(member, source['plain'])
         need(hashlib.sha256(kernel).hexdigest() == source['sha256'], "Apple's kernel is not the expected one")
         base, change, out = (Path(folder, name) for name in ('kernel', 'change.zst', 'volume'))
-        base.write_bytes(kernel)
-        change.write_bytes(self.file('payload.zst'))
-        subprocess.run(['zstd', '-d', '-q', '-f', '--long=31', f'--patch-from={base}', change, '-o', out], check=True, capture_output=True)
-        volume = out.read_bytes()
-        for path in (base, change, out):
-            path.unlink()
-        need(hashlib.sha256(volume).hexdigest() == self.info['payload_sha256'], 'the payload is not the expected one')
+        volume, steps = kernel, [(self.file('payload.zst'), self.info['payload_sha256'])]
+        if self.memory != self.info['memory']:
+            steps.append((self.part('payload.zst'), self.info['variants'][str(self.memory)]['payload_sha256']))
+        for difference, digest in steps:
+            base.write_bytes(volume)
+            change.write_bytes(difference)
+            subprocess.run(['zstd', '-d', '-q', '-f', '--long=31', f'--patch-from={base}', change, '-o', out], check=True, capture_output=True)
+            volume = out.read_bytes()
+            for path in (base, change, out):
+                path.unlink()
+            need(hashlib.sha256(volume).hexdigest() == digest, 'the payload is not the expected one')
         return volume
 
 
-def environment(pack, initrd):
+def models_of(info):
+    """The tablets a pack is for, as model.Model.lacks() takes them."""
+    return dict(memory=[info['memory'], *map(int, info.get('variants', {}))], touch=list(range(len(TOUCH_NAMES))))
+
+
+def touch_argument(volume, touch):
+    """The payload's volume with the kernel's arguments for this panel."""
+    found = set(re.findall(rb'touch-fw=(\d)', volume))
+    need(len(found) == 1, 'the payload does not say which touch firmware it takes')
+    return re.sub(rb'touch-fw=\d', b'touch-fw=%d' % touch, volume)
+
+
+def touch_stage(stage, firmwares, touch):
+    """The start page with this panel's touch firmware; all of them have one size."""
+    need(len(set(map(len, firmwares))) == 1, 'the touch firmwares differ in size')
+    found = [firmware for firmware in firmwares if stage.count(firmware) == 1]
+    need(len(found) == 1, 'the start page has no touch firmware that is known')
+    return stage.replace(found[0], firmwares[touch])
+
+
+def touch_tree(tree, touch):
+    """Linux's device tree, which names the file of the touch firmware."""
+    names = [TOUCH.format(name).encode() + b'\0' for name in TOUCH_NAMES]
+    found = [name for name in names if tree.count(name) == 1]
+    need(len(found) == 1, "the installer's device tree names no touch firmware that is known")
+    old, new = found[0], names[touch]
+    at, room = tree.index(old), -(-len(old) // 4) * 4
+    need(struct.unpack_from('>II', tree, at - 12) == (3, len(old)) and len(new) <= room and -(-len(new) // 4) * 4 == room,
+         "the installer's device tree is not the expected one")
+    return tree[:at - 8] + struct.pack('>I', len(new)) + tree[at - 4:at] + new.ljust(room, b'\0') + tree[at + room:]
+
+
+def environment(pack, initrd, touch):
     """This installer's own kernel, device tree and first files, for the start page's third choice."""
     info = pack.info['environment']
     first = initrd[:info['initrd']]
     need(hashlib.sha256(first).hexdigest() == info['initrd_sha256'], "the installer's own files are not as they were built")
     linux = pack.file('linux.gz')
-    return dict(linux=linux, linuxImage=info['image'], initrd=first, dtb=pack.file('installer.dtb'), cmdline=info['cmdline'])
+    return dict(linux=linux, linuxImage=info['image'], initrd=first, dtb=touch_tree(pack.file('installer.dtb'), touch), cmdline=info['cmdline'])
 
 
 def new_number(serial=None):
@@ -105,15 +159,21 @@ class Present:
         fat = payload.Fat(payload.decode(payload.split(self.macos)[1]))
         return fat.read(payload.SEED), payload.number_of(fat.read(payload.TREE))
 
+    def touch(self):
+        """The touch firmware the macOS in this boot partition takes, or None."""
+        found = set(re.findall(rb'touch-fw=(\d)', payload.decode(payload.split(self.macos)[1])))
+        return int(found.pop()) if len(found) == 1 else None
 
-def build(pack, volume, seed, number, android, installer, report=lambda done, total: None):
-    """The boot image as bytes."""
-    fat = payload.Fat(volume)
+
+def build(pack, volume, seed, number, android, installer, touch, report=lambda done, total: None):
+    """The boot image as bytes. TOUCH: the number of this panel's touch firmware."""
+    fat = payload.Fat(touch_argument(volume, touch))
     fat.write(payload.SEED, seed)
     fat.write(payload.TREE, payload.with_number(fat.read(payload.TREE), number))
-    raw = payload.join(pack.file('front.bin'), payload.encode(fat.v, report))
+    raw = payload.join(pack.part('front.bin'), payload.encode(fat.v, report))
     about = dict(version=pack.version, system=pack.info['name'], manifest=pack.system['manifest_sha256'])
-    return start_image.make(pack.file('start.bin'), (raw, pack.file('tail.dtb'), pack.file('page.bin')), android, installer, about, level=6)
+    stage = touch_stage(pack.file('start.bin'), [pack.file(f'touch-{index}.bin') for index in range(len(TOUCH_NAMES))], touch)
+    return start_image.make(stage, (raw, pack.part('tail.dtb'), pack.part('page.bin')), android, installer, about, level=6)
 
 
 def write(device, image):

@@ -12,8 +12,8 @@ import urllib.request
 REPO = 'fengyuany857-beep/xiaomi-pad-6pro-2-macos'
 API = 'https://api.github.com/repos/' + REPO
 UPLOAD = 'https://uploads.github.com/repos/' + REPO
-VERSION = '0.1.14'
-BRANCH = 'p6/liuqin-' + VERSION
+VERSION = '0.1.15'
+BRANCH = 'p7/liuqin-' + VERSION
 
 
 def require(ok, reason):

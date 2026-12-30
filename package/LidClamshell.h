@@ -63,4 +63,51 @@ static inline bool lid_backlight_wake_ready(bool counted, uint32_t frames_at_wak
     return (uint32_t)(frames_now - frames_at_wake) >= LID_BACKLIGHT_WAKE_FRAMES || ms_since_wake >= LID_BACKLIGHT_WAKE_TIMEOUT_MS;
 }
 
+// And it stays dark until the lock screen is there, so that nobody sees the desktop without the password. macOS locks when the display goes to
+// sleep, but its loginwindow then builds the lock screen for 3.6 s, most of them for shaders it compiles anew each time, and has it up after 3.9
+// to 4.1 s (0.1.19, 2026-12-29, twice). Woken before that, the tablet showed the desktop until then. Nothing tells the kernel when the lock
+// screen is up, so the panel waits LOCK_BUILD_MS from the lock's start. The clock stands still while the processor sleeps, as loginwindow does.
+// The start is the sleep's announcement, or what the kernel is told of the session (IOConsoleUsers, CGSSessionScreenIsLocked). Somebody who wants
+// no password after a sleep is not kept waiting for ever: a time awake without a lock (LOCK_AWAKE_MS or longer) says so, until the screen locks.
+#define LID_BACKLIGHT_LOCK_BUILD_MS 4700u
+#define LID_BACKLIGHT_LOCK_TIMEOUT_MS 5000u   // from the wake, whatever is missing
+#define LID_BACKLIGHT_LOCK_AWAKE_MS 10000u
+struct lid_backlight_lock {
+    bool signed_in, locked;       // as macOS says it now
+    bool wanted;                  // a password after a sleep, as far as seen
+    bool woke, seen;              // since the last sleep: there was a wake; the screen was locked at some time
+    uint64_t start_ms, wake_ms;   // the lock's start, and the last wake
+};
+#define LID_BACKLIGHT_LOCK_INIT {false, false, true, false, false, 0, 0}
+
+// What macOS says about the session, whenever it says it.
+static inline void lid_backlight_session(struct lid_backlight_lock *s, bool signed_in, bool locked, uint64_t now_ms)
+{
+    if (signed_in && locked && !s->locked) {
+        if (now_ms - s->start_ms >= LID_BACKLIGHT_LOCK_BUILD_MS) s->start_ms = now_ms;   // else it is the lock of the sleep just announced
+        s->seen = s->wanted = true;
+    }
+    s->signed_in = signed_in;
+    s->locked = signed_in && locked;
+}
+static inline void lid_backlight_slept(struct lid_backlight_lock *s, uint64_t now_ms)
+{
+    if (s->signed_in && s->woke && !s->seen && now_ms - s->wake_ms >= LID_BACKLIGHT_LOCK_AWAKE_MS) s->wanted = false;
+    if (!s->locked) s->start_ms = now_ms;
+    s->woke = false;
+    s->seen = s->locked;
+}
+static inline void lid_backlight_woke(struct lid_backlight_lock *s, uint64_t now_ms) {s->woke = true; s->wake_ms = now_ms;}
+
+// Whether the lock screen, if there is to be one, had its time.
+static inline bool lid_backlight_lock_built(const struct lid_backlight_lock *s, uint64_t now_ms)
+{
+    return !s->signed_in || !(s->locked || s->wanted) || now_ms - s->start_ms >= LID_BACKLIGHT_LOCK_BUILD_MS;
+}
+// Whether the lock allows the light, once lid_backlight_wake_ready does.
+static inline bool lid_backlight_lock_ready(const struct lid_backlight_lock *s, uint64_t now_ms)
+{
+    return lid_backlight_lock_built(s, now_ms) || now_ms - s->wake_ms >= LID_BACKLIGHT_LOCK_TIMEOUT_MS;
+}
+
 #endif

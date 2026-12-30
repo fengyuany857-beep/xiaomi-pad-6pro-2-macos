@@ -21,6 +21,7 @@
 #include <libkern/c++/OSMetaClass.h>
 #include <libkern/OSAtomic.h>
 #include <libkern/OSKextLib.h>
+#include <pexpert/device_tree.h>
 #include <pexpert/pexpert.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <kern/clock.h>
@@ -33,6 +34,8 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include "WifiAwdl.h"
 #include "WifiAwdlIoucRing.h"
+#include "FairPlayIdentity.h"
+#include "WifiAddress.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-anon-enum-enum-conversion"   // the family's headers mix anonymous enums
 #define __PRIVATE_SPI__   // the shipped family uses IONetworkController's reserved slots 2-5 (outputStart ... networkInterfaceNotification)
@@ -132,12 +135,19 @@ static_assert(sizeof(sheng_apple80211req_wire) == 40 &&
 
 namespace {
 
-// liuqin: one fixed, locally administered address. It is the address en0 has had since the first start of macOS on this tablet:
-// configd keeps the name en0 and its settings by address, so a new one would become en1. The radio takes the same address
-// (LiuqinWifiPlatform.cpp), because frames leave with the interface's.
+// liuqin: the tablet's own address (WifiAddress.h). The radio takes the same one (LiuqinWifiPlatform.cpp), because frames leave with the
+// interface's. configd knows an interface by its address. Whether the built-in en0 keeps its name and its networks with a new one has not been
+// tried on a tablet yet.
 bool radioAddress(uint8_t m[6]) {
-    static const uint8_t address[6] = {0x02, 0x4c, 0x51, 0x10, 0x00, 0x01};
-    memcpy(m, address, sizeof address);
+    uint64_t chip = 0;
+    unsigned shared = 0;
+    DTEntry chosen = nullptr;
+    const void *value = nullptr;
+    unsigned size = 0;
+    if (SecureDTLookupEntry(nullptr, "/chosen", &chosen) == kSuccess &&
+        SecureDTGetProperty(chosen, "unique-chip-id", &value, &size) == kSuccess && value && size >= sizeof chip) memcpy(&chip, value, sizeof chip);
+    PE_parse_boot_argn("wifi-address", &shared, sizeof shared);
+    liuqin_wifi_address(chip, sheng_fp_chip_is_own(chip) && shared != 1, m);
     return true;
 }
 
@@ -489,6 +499,11 @@ public:
         *handler = client;
         return kIOReturnSuccess;
     }
+    // en0 is this machine's own first interface, and a Mac says so of its en0: IOBuiltin and IOPrimaryInterface are both Yes there. Programs
+    // find the machine's network address by the second. Signing in to the Apple Account failed on 0.1.16 (2026-12-29) in the step that
+    // identifies the machine, before it asked the server (NACInit, -44006), with both at No here: the family reads "built-in" from the
+    // controller's parent, which is IOResources.
+    void markBuiltIn() { setProperty("IOBuiltin", true); setProperty("IOPrimaryInterface", true); }
     // The interface's subfamily is Wi-Fi (the wireless framework lists the Ethernet-family interfaces whose SIOCGIFTYPE answer
     // says so); the family takes it between init and the attach. Named once the network stack attached it: the framework
     // looks the service up by that property.
@@ -499,6 +514,7 @@ public:
             char name[16];
             snprintf(name, sizeof name, "%s%u", getNamePrefix(), getUnitNumber());
             setProperty("IOInterfaceName", name);
+            if (!isAwdl) markBuiltIn();   // the family decided both again when it gave the interface its number
             if (isAwdl) {
                 constexpr uint32_t kAwdlEflags =
                     kShengIfefLocalnetPrivate | kShengIfefIpv6Nd6Alt |
@@ -640,6 +656,7 @@ bool ShengEthernet::start(IOService *provider)
         interface->setProperty("IO80211VirtualInterfaceRole", "AirLink");
     } else {
         interface->setProperty("IO80211InterfaceRole", "Infrastructure");
+        static_cast<ShengWifiInterface *>(interface)->markBuiltIn();
     }
     // The daemons whose profiles allow the original Wi-Fi/P2P user clients and that open this one.
     interface->setProperty("NativeSandboxGrantProcess", "airportd,sharingd,wifivelocityd,wifip2pd,rapportd");

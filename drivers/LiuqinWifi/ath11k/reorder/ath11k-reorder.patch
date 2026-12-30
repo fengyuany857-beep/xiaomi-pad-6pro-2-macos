@@ -1,0 +1,106 @@
+--- a/dp_rx.c
++++ b/dp_rx.c
+@@ -11,6 +11,7 @@
+ #include "core.h"
+ #include "debug.h"
+ #include "debugfs_htt_stats.h"
++#include "pong_counts.h"
+ #include "debugfs_sta.h"
+ #include "hal_desc.h"
+ #include "hw.h"
+@@ -1734,7 +1735,7 @@
+ 		ath11k_htt_pull_ppdu_stats(ab, skb);
+ 		break;
+ 	case HTT_T2H_MSG_TYPE_EXT_STATS_CONF:
+-		ath11k_debugfs_htt_ext_stats_handler(ab, skb);
++		pong_counts_answer(ab, skb);
+ 		break;
+ 	case HTT_T2H_MSG_TYPE_PKTLOG:
+ 		ath11k_htt_pktlog(ab, skb);
+@@ -2268,6 +2269,9 @@
+ 	if (enctype != HAL_ENCRYPT_TYPE_OPEN && !err_bitmap)
+ 		is_decrypted = ath11k_dp_rx_h_attn_is_decrypted(rx_attention);
+ 
++	if (rxcb->is_mcbc)
++		pong_counts_group(msdu->data, is_decrypted, err_bitmap);
++
+ 	/* Clear per-MPDU flags while leaving per-PPDU flags intact */
+ 	rx_status->flag &= ~(RX_FLAG_FAILED_FCS_CRC |
+ 			     RX_FLAG_MMIC_ERROR |
+@@ -2424,6 +2428,9 @@
+ 
+ #include "pong_awdl.h"
+ #include "awdl_rx.inc"
++#include "pong_reorder.h"
++#include "reorder_rx.inc"
++#include "counts_rx.inc"
+ 
+ static void ath11k_dp_rx_deliver_msdu(struct ath11k *ar, struct napi_struct *napi,
+ 				      struct sk_buff *msdu,
+@@ -3751,7 +3758,8 @@
+ }
+ 
+ static int
+-ath11k_dp_process_rx_err_buf(struct ath11k *ar, u32 *ring_desc, int buf_id, bool drop)
++ath11k_dp_process_rx_err_buf(struct ath11k *ar, u32 *ring_desc, int buf_id, bool drop,
++			     struct pong_reorder_round *outside)
+ {
+ 	struct ath11k_pdev_dp *dp = &ar->dp;
+ 	struct dp_rxdma_ring *rx_ring = &dp->rx_refill_buf_ring;
+@@ -3780,7 +3788,8 @@
+ 			 DMA_FROM_DEVICE);
+ 
+ 	if (drop) {
+-		dev_kfree_skb_any(msdu);
++		if (!outside || !pong_reorder_keep(ar, outside, msdu, (struct hal_reo_dest_ring *)ring_desc))
++			dev_kfree_skb_any(msdu);
+ 		return 0;
+ 	}
+ 
+@@ -3839,8 +3848,10 @@
+ 	dma_addr_t paddr;
+ 	u32 *desc;
+ 	bool is_frag;
+-	u8 drop = 0;
++	u8 drop;
++	struct pong_reorder_round round = {};
+ 
++	__skb_queue_head_init(&round.vital);
+ 	tot_n_bufs_reaped = 0;
+ 	quota = budget;
+ 
+@@ -3857,7 +3868,9 @@
+ 	while (budget &&
+ 	       (desc = ath11k_hal_srng_dst_get_next_entry(ab, srng))) {
+ 		struct hal_reo_dest_ring *reo_desc = (struct hal_reo_dest_ring *)desc;
++		bool outside;
+ 
++		drop = 0;
+ 		ab->soc_stats.err_ring_pkts++;
+ 		ret = ath11k_hal_desc_reo_parse_err(ab, desc, &paddr,
+ 						    &desc_bank);
+@@ -3885,6 +3898,7 @@
+ 		/* Process only rx fragments with one msdu per link desc below, and drop
+ 		 * msdu's indicated due to error reasons.
+ 		 */
++		outside = !is_frag && pong_reorder_entry(&round, reo_desc);
+ 		if (!is_frag || num_msdus > 1) {
+ 			drop = 1;
+ 			/* Return the link desc back to wbm idle list */
+@@ -3901,7 +3915,7 @@
+ 
+ 			ar = ab->pdevs[mac_id].ar;
+ 
+-			if (!ath11k_dp_process_rx_err_buf(ar, desc, buf_id, drop)) {
++			if (!ath11k_dp_process_rx_err_buf(ar, desc, buf_id, drop, outside ? &round : NULL)) {
+ 				n_bufs_reaped[mac_id]++;
+ 				tot_n_bufs_reaped++;
+ 			}
+@@ -3930,6 +3944,7 @@
+ 		ath11k_dp_rxbufs_replenish(ab, i, rx_ring, n_bufs_reaped[i],
+ 					   ab->hw_params.hal_params->rx_buf_rbm);
+ 	}
++	pong_reorder_finish(ab, napi, &round);
+ 
+ 	return tot_n_bufs_reaped;
+ }

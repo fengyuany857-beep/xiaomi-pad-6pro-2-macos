@@ -33,6 +33,8 @@ bool sm8550_gcc_update32(volatile uint32_t *, uint32_t, uint32_t);
 // [40] UCSI state | version << 16, [41] UCSI connector status, [42] CCI, [43] changes | errors << 16,
 // [36] bit mask of the SuperSpeed link states seen (GDBGLTSSM bits 25:22), [37] GDBGLTSSM, [38] GUSB3PIPECTL, [39] cable test steps.
 volatile uint32_t native_usb_stats[54];
+// The port manager's data role for Xiaomi's chargers: connections, SET_UOR sent, BUSY read during it, why it was refused (QcomUcsi.h).
+volatile uint32_t native_ucsi_role_stats[4];
 }
 namespace {
 // The DWC3 global, device and OTG registers in the window Apple's class addresses: base + 0xc000.
@@ -691,6 +693,10 @@ static void ucsiStats() {
     native_usb_stats[41] = gUcsi.status;
     native_usb_stats[42] = gUcsi.cci;
     native_usb_stats[43] = gUcsi.changes | gUcsi.errors << 16;
+    native_ucsi_role_stats[0] = gUcsi.connection_generation;
+    native_ucsi_role_stats[1] = gUcsi.role_asked;
+    native_ucsi_role_stats[2] = gUcsi.role_busy;
+    native_ucsi_role_stats[3] = gUcsi.role_why;
 }
 extern "C" uint32_t qcom_ucsi_receive(const uint8_t *data, uint32_t length, uint8_t *out) {
     const uint32_t n = ucsi_receive(&gUcsi, data, length, out);
@@ -710,6 +716,7 @@ extern "C" uint32_t qcom_ucsi_request_data_host(uint8_t *out) {
     return bytes;
 }
 extern "C" int qcom_ucsi_data_host(void) {return ucsi_data_host(&gUcsi);}
+extern "C" void qcom_ucsi_data_host_again(void) {ucsi_data_host_again(&gUcsi);}
 extern "C" bool qcom_ucsi_connection(uint32_t *generation, uint32_t *status) {
     if (!gUcsi.status_valid || !gUcsi.ready || gUcsi.state == kUcsiFailed) return false;
     *generation = gUcsi.connection_generation;

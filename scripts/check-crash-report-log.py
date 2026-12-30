@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Host test of package/CrashReportText.h: what it takes from a crash report, and that no input makes it read outside the text."""
+"""Host test of package/CrashReportText.h: what it takes from a crash report and from a resource report, and that no input makes it read
+outside the text."""
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,8 @@ int main(void) {   /* cases on standard input: a length line, then that many byt
     size_t n, lines;
     while (scanf("%zu%*c", &n) == 1) {
         char *t = malloc(n ? n : 1); if (n && fread(t, 1, n, stdin) != n) return 2;
-        lines = 0; crash_report_excerpt(t, n, line, &lines); printf("== %zu\n", lines); free(t);
+        lines = 0; crash_report_excerpt(t, n, line, &lines); printf("== %zu\n", lines);
+        lines = 0; resource_report_excerpt(t, n, line, &lines); printf("-- %zu\n", lines); free(t);
     }
     return 0;
 }
@@ -42,12 +44,32 @@ def report(message, frames):
     return json.dumps(head) + '\n{\n' + ',\n'.join(lines) + '\n}\n'
 
 
+RESOURCE = """Date/Time:        2026-12-29 16:16:00.000 +0800
+End time:         2026-12-29 16:18:28.000 +0800
+OS Version:       macOS 27.3 (Build 26C5035r)
+
+Command:          audiomxd
+Path:             /usr/libexec/audiomxd
+
+Event:            cpu usage
+Action taken:     none
+CPU:              90 seconds cpu time over 148 seconds (61% cpu average), exceeding limit of 50% cpu over 180 seconds
+
+Heaviest stack for the target process:
+  12  thread_start + 8 (libsystem_pthread.dylib + 7048) [0x180000]
+  12  waitForUser + 120 (Some.framework + 4242) [0x190000]
+
+Powerstats for:   audiomxd [325]
+  12  not_the_heaviest + 1 (other.dylib + 1) [0x1a0000]
+"""
+
+
 def main():
     good = report("*** Terminating app: '-[X y]: unrecognized selector'", ['__pthread_kill', 'abort', 'objc_exception_throw'])
     rng = random.Random(8475)
-    cases = [good, '', '\n', '"asi" :', good[:300]]
+    cases = [good, RESOURCE, '', '\n', '"asi" :', good[:300], RESOURCE[:-60], 'Heaviest stack']
     for _ in range(3000):
-        text = bytearray(good.encode())
+        text = bytearray(rng.choice((good, RESOURCE)).encode())
         for _ in range(rng.randrange(1, 30)):
             text[rng.randrange(len(text))] = rng.randrange(1, 127)
         cases.append(bytes(text[:rng.randrange(len(text) + 1)]).decode())
@@ -65,7 +87,11 @@ def main():
         assert wanted in whole, wanted
     assert '"value"' not in whole, 'registers left out'
     assert 'mach_msg2_trap' not in whole, 'the other threads left out'
-    assert out.count('== ') == len(cases)
+    second = out.split('-- ')[1].split('== ')[1]
+    for wanted in ('report: Command:          audiomxd', '61% cpu average', 'stack: Heaviest stack', 'stack: 12  waitForUser + 120'):
+        assert wanted in second, wanted
+    assert 'not_the_heaviest' not in second and 'Path:' not in second, 'the rest left out'
+    assert out.count('== ') == out.count('-- ') == len(cases)
     print(f'crash report excerpt: PASS ({len(cases)} reports, {first.count(chr(10))} lines for a whole one)')
 
 
