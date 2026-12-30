@@ -6,7 +6,22 @@ from collections import Counter
 from pathlib import Path
 
 
-def summarize(path):
+def summarize(path, expected_flags=None):
+    lines = path.read_text(errors='replace').splitlines()
+    flags = set()
+    for line in lines:
+        if not re.search(r'liuqin-(?:buckets|pass) ', line):
+            continue
+        match = re.search(r'\bflags=(0x[0-9a-fA-F]+|\d+)\b', line)
+        if not match:
+            raise SystemExit('Missing tuning flags in P6 telemetry')
+        flags.add(int(match[1], 0))
+    if len(flags) > 1:
+        raise SystemExit(f'Mixed P6 tuning flags {sorted(flags)}. Repeat after warm-up.')
+    if expected_flags is not None and flags != {expected_flags}:
+        raise SystemExit(f'Expected P6 flags {expected_flags}, observed {sorted(flags)}')
+    if flags:
+        print(f'P6 observed flags={next(iter(flags)):#x}')
     totals = {kind: Counter() for kind in ('frame', 'wall', 'compose', 'draw')}
     groups = Counter()
     buckets = {}
@@ -16,7 +31,7 @@ def summarize(path):
     pass_kind_cnt = Counter()
     pass_flags = Counter()
     seen = set()
-    for line in path.read_text(errors='replace').splitlines():
+    for line in lines:
         if line in seen:
             continue
         bmatch = re.search(r'liuqin-buckets n=(\d+)', line)
@@ -97,8 +112,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
     parser.add_argument('--allow-unpaired', action='store_true')
+    parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(8))
     args = parser.parse_args()
-    if not summarize(args.log)['frame']['n']:
+    if not summarize(args.log, args.expect_flags)['frame']['n']:
         if not args.allow_unpaired:
             raise SystemExit('No valid display samples')
         print('WARNING: no valid frame pairs. Queue latency is unknown. Ignore zero timing fields.')

@@ -56,7 +56,8 @@ VkCommandBuffer Recording::commands() {
                 _passTimes = upkeep.allocate(sizeof(Times) * kMaxTimedPasses);
                 if (_passTimes.contents) {
                     std::memset(_passTimes.contents, 0, sizeof(Times) * kMaxTimedPasses);
-                    _samplePasses = true;
+                    _passSamples.reset(new (std::nothrow) PassSample[kMaxTimedPasses]);
+                    _samplePasses = bool(_passSamples);
                 }
             }
         }
@@ -160,6 +161,12 @@ static void measureComposition(const Recording &recording, uint64_t ns) {
         PassBucket buckets[kTargetKindCount] = {};
     };
     static thread_local Sample sample;
+    static thread_local uint64_t batchFlags = 0;
+    // A partial batch belongs to the old policy, even if a late completion arrives.
+    if (batchFlags != recording.tuningFlags) {
+        sample = {};
+        batchFlags = recording.tuningFlags;
+    }
     sample.us += ns / 1000;
     sample.late += ns > 8333333;
     sample.pixels += recording.renderPixels;
@@ -222,7 +229,7 @@ static void logPassSample(const Recording &recording, uint64_t taskNs, const Rec
     uint32_t valid = 0;
     for (uint32_t i = 0; i < timed; i++) {
         const uint64_t durNs = adreno::gpuDurationNs(ticks[i].start, ticks[i].end);
-        if (!durNs || (taskNs && durNs > taskNs + 1000000ULL)) {
+        if (!taskNs || !durNs || durNs > taskNs + 1000000ULL) {
             ++invalid;
             continue;
         }
@@ -267,10 +274,10 @@ Recording::Times Recording::finish(bool ran) {
         // The two GPU writes share a counter even while the wake clock offset is stale.
         const uint64_t ns = adreno::gpuDurationNs(ticks.start, ticks.end);
         if (ns) measureComposition(*this, ns);
-        if (_samplePasses && _passTimes.contents && _timedPasses > 0) {
+        if (ns && _samplePasses && _passTimes.contents && _timedPasses > 0) {
             Times passTicks[kMaxTimedPasses];
             std::memcpy(passTicks, _passTimes.contents, sizeof(Times) * _timedPasses);
-            logPassSample(*this, ns, passTicks, _timedPasses, _droppedTimedPasses, _passSamples);
+            logPassSample(*this, ns, passTicks, _timedPasses, _droppedTimedPasses, _passSamples.get());
         }
     }
     // A client may keep the command buffer long after; what it used is free from here on.
@@ -282,6 +289,7 @@ Recording::Times Recording::finish(bool ran) {
     _residencySets.clear();
     _times = {};
     _passTimes = {};
+    _passSamples.reset();
     _timedPasses = 0;
     _droppedTimedPasses = 0;
     _samplePasses = false;

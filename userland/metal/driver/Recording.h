@@ -5,6 +5,7 @@
 #import "Upkeep.h"
 
 #include <os/lock.h>
+#include <memory>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -96,7 +97,7 @@ private:
     NSError *_Nullable _failure = nil;
     Slice _times = {};                                 // the GPU's, when it starts and when it is done
     Slice _passTimes = {};                             // sampled per-pass GPU timestamps (strictly outside render passes)
-    PassSample _passSamples[kMaxTimedPasses] = {};
+    std::unique_ptr<PassSample[]> _passSamples;
     uint32_t _timedPasses = 0, _droppedTimedPasses = 0;
     bool _samplePasses = false;
     os_unfair_lock _lock = OS_UNFAIR_LOCK_INIT;

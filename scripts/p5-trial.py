@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--replay', type=Path, help='summarize a saved trial without reading the device')
 parser.add_argument('scene', nargs='?', choices=['idle', 'scroll', 'settings', 'resume'])
 parser.add_argument('--seconds', type=int, default=30, choices=range(1, 181), metavar='1..180')
+parser.add_argument('--expect-flags', type=lambda text: int(text, 0), choices=range(8))
 args = parser.parse_args()
 version = Path('/Library/Application Support/xiaomi-pad-6pro-2-macos/VERSION')
 
@@ -104,8 +105,12 @@ def counters():
     if not any('liuqin-frame n=' in line for line in lines):
         print('No complete frame group recorded. Check display state and trial duration.')
     sys.stdout.flush()
-    subprocess.run([sys.executable, scripts / 'summarize-composition.py', '--allow-unpaired', out / 'render.log'],
-                   check=True)
+    command = [sys.executable, scripts / 'summarize-composition.py', out / 'render.log']
+    if args.expect_flags is None:
+        command.append('--allow-unpaired')
+    else:
+        command.extend(['--expect-flags', str(args.expect_flags)])
+    subprocess.run(command, check=True)
 
 if bool(args.scene) == bool(args.replay):
     parser.error('choose a scene or --replay DIRECTORY')

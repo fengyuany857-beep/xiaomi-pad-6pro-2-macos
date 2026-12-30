@@ -31,7 +31,10 @@ for name in (p30, p31):
 assert 'ir3_def_is_rematerializable_for_preamble(intrin->src[0].ssa, NULL)' in (mesa / p30).read_text()
 assert 'tu_liuqin_set_tuning_flags' in (mesa / p31).read_text()
 assert 'cold_linear_prefer_gmem' in (mesa / p31).read_text()
-assert 'TILE6_LINEAR' in (mesa / p31).read_text()
+policy = (mesa / p31).read_text()
+for guard in ('TILE6_LINEAR', 'vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR',
+              'mean_samples_passed.empty()', 'att.load && rp_state->drawcall_count == 1'):
+    assert guard in policy, guard
 
 # 2. Verify active 0.1.14 version consistency across build/OTA/verify scripts
 assert "VERSION = '0.1.14'" in (root / 'ci/charge-test/ota.py').read_text()
@@ -147,5 +150,14 @@ with tempfile.TemporaryDirectory() as tmp:
                    'pass samples=1 avg_task_us=4200.0 avg_sum_us=4050.0',
                    'surf_lin_us=2400.0/task (600.0/pass, n=4)'):
         assert marker in out, out
+
+    command = [sys.executable, root / 'scripts/summarize-composition.py', log, '--expect-flags']
+    subprocess.run([*command, '0'], check=True, stdout=subprocess.DEVNULL)
+    mismatch = subprocess.run([*command, '2'], capture_output=True, text=True)
+    assert mismatch.returncode and 'Expected P6 flags' in mismatch.stderr
+    with log.open('a') as stream:
+        stream.write('liuqin-buckets n=120 flags=0x1\\n')
+    mixed = subprocess.run([*command, '0'], capture_output=True, text=True)
+    assert mixed.returncode and 'Mixed P6' in mixed.stderr
 
 print('P6 tuning flags, pass buckets, sampled pass timing, Mesa patches and 0.1.14 config: PASS')
