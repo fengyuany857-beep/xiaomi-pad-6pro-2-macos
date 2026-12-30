@@ -9,7 +9,7 @@ and empty bandwidth histories that fall back to
 SYSMEM. On Adreno 730, uncompressed TILE6_LINEAR passes with clears or
 multiple blended draws are 1.1x-6.0x slower in SYSMEM than GMEM.
 
-Shape-key explicit DRM_FORMAT_MOD_LINEAR images in rp_key and start cold
+Shape-key uncompressed linear modifier images in rp_key and start cold
 explicit linear stores (except single-draw LOAD) that satisfy the GMEM bandwidth inequality in GMEM while
 continuing to collect samples. Bit 0 of tu_liuqin_set_tuning_flags()
 disables this behavior at runtime for A/B/A testing.
@@ -23,7 +23,7 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
  #include "tu_knl.h"
  #include "tu_pass.h"
 +
-+#include "drm-uapi/drm_fourcc.h"
++extern "C" void tu_liuqin_set_tuning_flags(uint64_t flags);
 +
 +static std::atomic<uint64_t> g_liuqin_tuning_flags{0};
 +
@@ -43,7 +43,7 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
 +liuqin_explicit_linear(const struct tu_image *image)
 +{
 +   return image && image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT &&
-+          image->vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR &&
++          !image->layout[0].ubwc &&
 +          image->layout[0].tile_mode == TILE6_LINEAR;
 +}
 

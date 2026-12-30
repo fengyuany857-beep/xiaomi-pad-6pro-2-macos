@@ -32,9 +32,44 @@ assert 'ir3_def_is_rematerializable_for_preamble(intrin->src[0].ssa, NULL)' in (
 assert 'tu_liuqin_set_tuning_flags' in (mesa / p31).read_text()
 assert 'cold_linear_prefer_gmem' in (mesa / p31).read_text()
 policy = (mesa / p31).read_text()
-for guard in ('TILE6_LINEAR', 'vk.drm_format_mod == DRM_FORMAT_MOD_LINEAR',
+for guard in ('TILE6_LINEAR', '!image->layout[0].ubwc',
               'mean_samples_passed.empty()', 'att.load && rp_state->drawcall_count == 1'):
     assert guard in policy, guard
+
+# Darwin vk_image omits the Linux/BSD modifier field. Compile the actual
+# patch helpers against the subset of image fields available on Darwin.
+helpers = policy.split('@@', 3)[2]
+probe = """
+#include <atomic>
+#include <cstdint>
+constexpr int VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT = 1;
+constexpr int TILE6_LINEAR = 0;
+struct tu_image {
+    struct { int tiling; } vk;
+    struct { bool ubwc; int tile_mode; } layout[1];
+};
+"""
+probe += '\n'.join(line[1:] for line in helpers.splitlines() if line.startswith('+'))
+probe += """
+int main() {
+    tu_image image{{VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT}, {{false, TILE6_LINEAR}}};
+    tu_liuqin_set_tuning_flags(0);
+    if (!liuqin_linear_gmem_enabled() || !liuqin_explicit_linear(&image)) return 1;
+    image.layout[0].ubwc = true;
+    if (liuqin_explicit_linear(&image)) return 2;
+    image.layout[0] = {false, 1};
+    if (liuqin_explicit_linear(&image)) return 3;
+    image.layout[0].tile_mode = TILE6_LINEAR;
+    image.vk.tiling = 0;
+    tu_liuqin_set_tuning_flags(1);
+    return liuqin_linear_gmem_enabled() || liuqin_explicit_linear(&image);
+}
+"""
+with tempfile.TemporaryDirectory() as directory:
+    binary = Path(directory) / 'darwin-policy'
+    subprocess.run(['clang++', '-std=c++20', '-Wmissing-prototypes', '-Werror',
+                    '-x', 'c++', '-', '-o', binary], input=probe, text=True, check=True)
+    subprocess.run([binary], check=True)
 
 # 2. Verify active 0.1.14 version consistency across build/OTA/verify scripts
 assert "VERSION = '0.1.14'" in (root / 'ci/charge-test/ota.py').read_text()
