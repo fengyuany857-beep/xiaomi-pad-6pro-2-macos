@@ -133,6 +133,7 @@ class ShengBattery : public IOPMPowerSource {
     uint64_t lastRefreshMs = 0, sampleStartedMs = 0;
     ShengBattmgr bm;
     ShengChargeAuth auth;
+    lq_pump_sample pumpSample = {};
     int chargeMode = 0;                            // gFastCharge as it was taken over
     int32_t toldPermission = 0, toldAdapter = 0;
     uint32_t toldStops = 0, toldRestarts = 0;
@@ -302,8 +303,15 @@ class ShengBattery : public IOPMPowerSource {
         if (symbol) setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
         OSSafeReleaseNULL(symbol);
     }
-    // The pump diagnostics are read separately; neither their sample window nor their relation to the USB meter is established.
-    // Do not sum them with the USB current. The firmware's port voltage and current are read in one bounded refresh.
+    // A normal diagnostic reply advances the cursor. Guard/stop replies can
+    // also update the raw pump current but are outside this sample.
+    void recordPumpDiagnostic(unsigned cursor, uint64_t now) {
+        if (cursor < ChargePump1Current || cursor > ChargePumpVoltage || auth.diagnostic_cursor != cursor + 1) return;
+        const int value = (auth.diagnostic_valid >> cursor) & 1 ? auth.diagnostic[cursor] : -1;
+        lq_pump_read(&pumpSample, cursor - ChargePump1Current, value, now);
+    }
+    // Publish pump input as its own estimate. It does not cover parallel USB
+    // loads and is not an input to the charge guard or system load calculation.
     void telemetry(const ShengBatterySnapshot &s, bool fresh) {
         const bool usb = fresh && ((bm.valid >> BmUsbVoltage) & 1) && ((bm.valid >> BmUsbCurrent) & 1);
         const int mv = usb ? bm.value[BmUsbVoltage] / 1000 : 0, ma = usb ? bm.value[BmUsbCurrent] / 1000 : -1;
@@ -311,11 +319,17 @@ class ShengBattery : public IOPMPowerSource {
         const bool electrical = fresh && ((bm.valid >> BmVoltage) & 1) && ((bm.valid >> BmCurrent) & 1);
         const lq_power p = lq_power_flow(external, s.external, usb && bm.value[BmUsbCurrent] >= 0, mv, ma,
                                          electrical, s.voltage_mv, s.current_ma);
+        const bool online = external && s.external && !usbDisconnected && !__atomic_load_n(&gAsleep, __ATOMIC_ACQUIRE);
+        const int64_t pump = lq_pump_power(&pumpSample, online, chargeNowMs());
+        const bool estimate = pump > 0 && (!p.input_valid || ma == 0);
         const struct {const char *key; bool known; int64_t value;} rows[] = {
-            {"SystemVoltageIn", p.input_valid != 0, s.external ? mv : 0}, {"SystemCurrentIn", p.input_valid != 0, s.external ? ma : 0},
-            {"SystemPowerIn", p.input_valid != 0, p.in_mw}, {"BatteryPower", p.battery_valid != 0, p.battery_mw},
-            {"SystemLoad", p.load_valid != 0, p.load_mw}};
-        OSDictionary *values = OSDictionary::withCapacity(5);
+            {"SystemVoltageIn", p.input_valid && !estimate, s.external ? mv : 0},
+            {"SystemCurrentIn", p.input_valid && !estimate, s.external ? ma : 0},
+            {"SystemPowerIn", p.input_valid && !estimate, p.in_mw}, {"BatteryPower", p.battery_valid != 0, p.battery_mw},
+            {"SystemLoad", p.load_valid && !estimate, p.load_mw},
+            {"LiuqinPumpInputPower", estimate, pump},
+            {"LiuqinPumpExpiryUptimeMs", estimate, (int64_t)(pumpSample.sampled_ms + LQ_PUMP_MAX_AGE_MS)}};
+        OSDictionary *values = OSDictionary::withCapacity(sizeof rows / sizeof rows[0]);
         const OSSymbol *key = OSSymbol::withCString("PowerTelemetryData");
         for (const auto &row : rows) {
             OSNumber *n = values && row.known ? OSNumber::withNumber((unsigned long long)row.value, 64) : nullptr;
@@ -333,6 +347,7 @@ class ShengBattery : public IOPMPowerSource {
         updateStatus();
     }
     void invalidateSample() {
+        pumpSample = {};
         sheng_battmgr_invalidate_sample(&bm);
         sampleExpiry->cancelTimeout();
         expireSample();
@@ -640,7 +655,10 @@ class ShengBattery : public IOPMPowerSource {
             if (self->wasUp) {
                 IOLog("liuqin battery: fast charging switched %s%s\n", which == 0 ? "off" : which == 1 ? "on" : which == 2 ? "on for Xiaomi's chargers" : "on by PPS alone",
                       mode > WarmerMode ? ", the battery counted 10 degrees warmer" : "");
-                if (!same) sheng_charge_auth_switch(&self->auth, &kChargeCrypto, mode != 0, allowedChargers(mode), chargeNowMs());
+                if (!same) {
+                    self->pumpSample = {};
+                    sheng_charge_auth_switch(&self->auth, &kChargeCrypto, mode != 0, allowedChargers(mode), chargeNowMs());
+                }
                 sheng_battmgr_refresh(&self->bm, 1);   // its end looks for a supply and at the temperature
                 self->handle(BmAnswer);
             } else sheng_charge_auth_init(&self->auth, mode ? &kChargeCrypto : nullptr, allowedChargers(mode));
@@ -672,7 +690,10 @@ class ShengBattery : public IOPMPowerSource {
             }
             const uint32_t outcomes = self->auth.outcomes;
             const bool wasSafeToSleep = sheng_charge_auth_may_sleep(&self->auth);
-            if (sheng_charge_auth_receive(&self->auth, data, length, chargeNowMs())) {
+            const uint64_t now = chargeNowMs();
+            const unsigned diagnostic = self->auth.state == ChargeDiagnostics ? self->auth.diagnostic_cursor : ChargeDiagnosticCount;
+            if (sheng_charge_auth_receive(&self->auth, data, length, now)) {
+                self->recordPumpDiagnostic(diagnostic, now);
                 self->request->cancelTimeout();
                 if (self->auth.outcomes != outcomes) sheng_battmgr_refresh(&self->bm, 1);
                 else if (self->logSleepSample && !wasSafeToSleep && sheng_charge_auth_may_sleep(&self->auth)) sheng_battmgr_refresh(&self->bm, 0);
@@ -704,7 +725,12 @@ class ShengBattery : public IOPMPowerSource {
         ShengBattery *self = OSDynamicCast(ShengBattery, owner);
         if (!self || !self->wasUp) return;
         if (self->auth.pending) {
-            sheng_charge_auth_timeout(&self->auth, chargeNowMs()); self->handle(BmAnswer); return;
+            const uint64_t now = chargeNowMs();
+            const unsigned diagnostic = self->auth.state == ChargeDiagnostics ? self->auth.diagnostic_cursor : ChargeDiagnosticCount;
+            sheng_charge_auth_timeout(&self->auth, now);
+            self->recordPumpDiagnostic(diagnostic, now);
+            self->handle(BmAnswer);
+            return;
         }
         const uint32_t before = self->bm.cycles_done;
         sheng_battmgr_timeout(&self->bm);

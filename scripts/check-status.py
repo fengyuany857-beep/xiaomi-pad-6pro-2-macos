@@ -51,6 +51,31 @@ static void next_start(void) {
 }
 int main(void) {
     next_start();
+    struct lq_pump_sample pump = {0};
+    lq_pump_read(&pump, 0, 2586, 1000);
+    lq_pump_read(&pump, 1, 39, 1010);
+    CHECK(lq_pump_power(&pump, 1, 1010) == 0);
+    lq_pump_read(&pump, 2, 9120, 1020);
+    CHECK(lq_pump_power(&pump, 1, 1020) == 23940);
+    CHECK(lq_pump_power(&pump, 0, 1020) == 0);
+    CHECK(lq_pump_power(&pump, 1, 999) == 0);
+    CHECK(lq_pump_power(&pump, 1, 16000) == 0);
+    lq_pump_read(&pump, 0, 2586, 17000);
+    lq_pump_read(&pump, 1, -1, 17010);
+    lq_pump_read(&pump, 2, 9120, 17020);
+    CHECK(lq_pump_power(&pump, 1, 17020) == 0);
+    lq_pump_read(&pump, 0, 2586, 18000);
+    lq_pump_read(&pump, 1, 39, 18010);
+    lq_pump_read(&pump, 2, 9120, 20001);
+    CHECK(lq_pump_power(&pump, 1, 20001) == 0);
+    lq_pump_read(&pump, 0, 39, 21000);
+    lq_pump_read(&pump, 1, 39, 21001);
+    lq_pump_read(&pump, 2, 9000, 21002);
+    CHECK(lq_pump_power(&pump, 1, 21002) == 0);
+    pump = (struct lq_pump_sample){0};
+    lq_pump_read(&pump, 1, 39, 23000);
+    lq_pump_read(&pump, 2, 9120, 23010);
+    CHECK(lq_pump_power(&pump, 1, 23010) == 0);
     /* Port readings, independent signed cell readings, and an unplugged stale port. */
     struct lq_power p = lq_power_flow(1, 1, 1, 4800, 1603, 1, 4172, -383);
     CHECK(p.input_valid && p.battery_valid && p.load_valid && p.in_mw == 7694 && p.battery_mw == -1597 && p.load_mw == 9291);

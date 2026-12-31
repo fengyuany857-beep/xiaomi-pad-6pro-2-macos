@@ -1,0 +1,173 @@
+diff --git a/resources/en.lproj/Localizable.strings b/resources/en.lproj/Localizable.strings
+index 7595772..142801c 100644
+--- a/resources/en.lproj/Localizable.strings
++++ b/resources/en.lproj/Localizable.strings
+@@ -36,6 +36,7 @@
+ "panel.power.usbTag" = "USB";
+ "panel.power.drawBadge" = "Draw %@";
+ "panel.power.inputBadge" = "Input %@";
++"panel.power.pumpBadge" = "Pump ≈%@";
+ "panel.power.externalSub" = "External Power";
+ "panel.power.chargingSub" = "Charging";
+ "panel.power.batterySub" = "Battery Power";
+diff --git a/resources/zh-Hans.lproj/Localizable.strings b/resources/zh-Hans.lproj/Localizable.strings
+index b090bc4..06d6d94 100644
+--- a/resources/zh-Hans.lproj/Localizable.strings
++++ b/resources/zh-Hans.lproj/Localizable.strings
+@@ -36,6 +36,7 @@
+ "panel.power.usbTag" = "USB";
+ "panel.power.drawBadge" = "功耗 %@";
+ "panel.power.inputBadge" = "输入 %@";
++"panel.power.pumpBadge" = "泵侧 ≈%@";
+ "panel.power.externalSub" = "外部电源供电";
+ "panel.power.chargingSub" = "正在充电";
+ "panel.power.batterySub" = "电池放电中";
+diff --git a/resources/zh-Hant.lproj/Localizable.strings b/resources/zh-Hant.lproj/Localizable.strings
+index fd16272..92920c1 100644
+--- a/resources/zh-Hant.lproj/Localizable.strings
++++ b/resources/zh-Hant.lproj/Localizable.strings
+@@ -36,6 +36,7 @@
+ "panel.power.usbTag" = "USB";
+ "panel.power.drawBadge" = "功耗 %@";
+ "panel.power.inputBadge" = "輸入 %@";
++"panel.power.pumpBadge" = "泵側 ≈%@";
+ "panel.power.externalSub" = "外部電源供電";
+ "panel.power.chargingSub" = "正在充電";
+ "panel.power.batterySub" = "電池放電中";
+diff --git a/src/MenuBarRenderer.m b/src/MenuBarRenderer.m
+index 1a92c66..1d99260 100644
+--- a/src/MenuBarRenderer.m
++++ b/src/MenuBarRenderer.m
+@@ -19,14 +19,20 @@ static BOOL barDraws(ErhaiPowerSample power) {
+     return power.valid && power.loadValid;
+ }
+ 
++static NSString *_Nullable inputBadge(ErhaiPowerSample power) {
++    if (power.inputValid) return [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)];
++    if (power.online && power.pumpInputW > 0)
++        return [NSString stringWithFormat:L(@"panel.power.inputBadge"), [@"≈" stringByAppendingString:ErhaiWatts(power.pumpInputW)]];
++    return nil;
++}
++
+ static NSString *barPower(ErhaiPowerSample power) {
+     if (!power.valid) return @"—";
+-    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : power.inputValid ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : @"—";
++    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : inputBadge(power) ?: @"—";
+ }
+ 
+ static NSString *_Nullable barInput(ErhaiPowerSample power) {
+-    return barDraws(power) && power.inputValid
+-        ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : nil;
++    return barDraws(power) ? inputBadge(power) : nil;
+ }
+ 
+ static NSImage *makeBarSymbol(NSString *name, CGFloat ptSize, NSFontWeight weight, NSImageSymbolScale scale) {
+diff --git a/src/StatusPopoverView.m b/src/StatusPopoverView.m
+index 7d76966..70c0a8d 100644
+--- a/src/StatusPopoverView.m
++++ b/src/StatusPopoverView.m
+@@ -2176,7 +2176,12 @@ - (BOOL)refreshPower:(ErhaiPowerSample)power details:(ErhaiPanelDetails)details
+ 
+     NSMutableArray<NSString *> *badges = [NSMutableArray array];
+     [badges addObject:[NSString stringWithFormat:L(@"panel.power.drawBadge"), power.loadValid ? ErhaiWatts(power.loadW) : @"—"]];
+-    if (power.online) [badges addObject:[NSString stringWithFormat:L(@"panel.power.inputBadge"), power.inputValid ? ErhaiWatts(power.inputW) : @"—"]];
++    if (power.online) {
++        if (power.inputValid || power.pumpInputW <= 0)
++            [badges addObject:[NSString stringWithFormat:L(@"panel.power.inputBadge"), power.inputValid ? ErhaiWatts(power.inputW) : @"—"]];
++        else
++            [badges addObject:[NSString stringWithFormat:L(@"panel.power.pumpBadge"), ErhaiWatts(power.pumpInputW)]];
++    }
+     NSString *badge = ErhaiJoin(badges);
+     _powerBadgePill.hidden = !badges.count;
+     _powerBadgePill.symbolName = power.charging && !power.loadValid ? @"bolt.fill" : nil;
+diff --git a/src/SystemMetrics.h b/src/SystemMetrics.h
+index 95fb3d0..a98f86b 100644
+--- a/src/SystemMetrics.h
++++ b/src/SystemMetrics.h
+@@ -133,6 +133,7 @@ typedef struct {
+     uint32_t inputMa;
+     BOOL inputValid, loadValid, batteryPowerValid;
+     double inputW;
++    double pumpInputW;   // optional live estimate, 0 when unavailable
+     double loadW;
+     double batteryW;
+     int adapterWatts;
+@@ -141,6 +142,8 @@ typedef struct {
+ 
+ NS_ASSUME_NONNULL_BEGIN
+ 
++double ErhaiPumpInputWatts(NSDictionary *telemetry, BOOL online, BOOL usbInputValid, uint64_t uptimeMs);
++
+ @interface ErhaiMetricsCollector : NSObject
+ 
+ - (instancetype)initWithProfile:(ErhaiProfile *)profile;
+diff --git a/src/SystemMetrics.m b/src/SystemMetrics.m
+index b4b038f..f052c71 100644
+--- a/src/SystemMetrics.m
++++ b/src/SystemMetrics.m
+@@ -581,6 +581,15 @@ - (ErhaiPanelDetails)sampleDetails:(ErhaiDetail)what primaryInterface:(const cha
+     return out;
+ }
+ 
++double ErhaiPumpInputWatts(NSDictionary *telemetry, BOOL online, BOOL usbInputValid, uint64_t uptimeMs) {
++    int64_t mw = 0, expiry = 0;
++    if (!online || usbInputValid ||
++        !ErhaiRegInt(telemetry[@"LiuqinPumpInputPower"], &mw) || mw <= 0 ||
++        !ErhaiRegInt(telemetry[@"LiuqinPumpExpiryUptimeMs"], &expiry) ||
++        expiry <= 0 || uptimeMs >= (uint64_t)expiry) return 0;
++    return (double)mw / 1000.0;
++}
++
+ - (ErhaiPowerSample)readPowerFull:(BOOL)full {
+     ErhaiPowerSample out = {0};
+     io_service_t batt = _battery.service;
+@@ -609,8 +618,10 @@ - (ErhaiPowerSample)readPowerFull:(BOOL)full {
+         out.inputValid = freshExternal && ErhaiRegInt(tel[@"SystemPowerIn"], &pin) && pin >= 0;
+         // Old liuqin builds published a zero for missing input, even as the battery took power.
+         if (out.online && out.batteryPowerValid && pbatt > pin) out.inputValid = NO;
++        out.pumpInputW = ErhaiPumpInputWatts(tel, out.online, out.inputValid,
++                                            clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000);
+         out.loadValid = freshExternal && ErhaiRegInt(tel[@"SystemLoad"], &load) && load >= 0 && (!out.online || out.inputValid);
+-        telemetry = out.inputValid || out.batteryPowerValid || out.loadValid;
++        telemetry = out.inputValid || out.batteryPowerValid || out.loadValid || out.pumpInputW > 0;
+     }
+     out.valid = hasRawExt || hasExt || telemetry;
+ 
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index 7c8cdc3..e27cc09 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -77,20 +77,29 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
+ }
+ 
+ static void testUnknownPower(ErhaiProfile *profile) {
++    NSDictionary *pump = @{@"LiuqinPumpInputPower": @23940, @"LiuqinPumpExpiryUptimeMs": @16000};
++    assert(ErhaiPumpInputWatts(pump, YES, NO, 15999) == 23.94);
++    assert(ErhaiPumpInputWatts(pump, YES, NO, 16000) == 0);
++    assert(ErhaiPumpInputWatts(pump, NO, NO, 1000) == 0);
++    assert(ErhaiPumpInputWatts(pump, YES, YES, 1000) == 0);
++    assert(ErhaiPumpInputWatts(@{@"LiuqinPumpInputPower": @23940}, YES, NO, 1000) == 0);
+     ErhaiStatusPopoverController *c = panel(profile, YES);
+     ErhaiPowerSample p = { .valid = YES, .batteryInstalled = YES, .online = YES, .charging = YES,
+                            .chargingValid = YES, .percentValid = YES, .percent = 18,
+                            .batteryPowerValid = YES, .batteryW = 10.9, .adapterWatts = 22 };
+     double history[1] = {0};
+     id badge = [c valueForKey:@"powerBadgePill"];
+-    for (int pass = 0; pass < 2; ++pass) {
++    for (int pass = 0; pass < 4; ++pass) {
++        p.pumpInputW = pass == 1 || pass == 2 ? 23.94 : 0;
++        p.inputValid = p.loadValid = pass == 2;
++        p.online = pass != 3;
+         [c updateWithCpu:(ErhaiCpuSample){0} cpuSparkline:history cpuCount:0 gpuSparkline:history gpuCount:0
+                   memory:(ErhaiMemSample){0} details:(ErhaiPanelDetails){0} network:(ErhaiNetSample){0}
+                rxSparkline:history txSparkline:history netCount:0 power:p thermalState:NSProcessInfoThermalStateNominal];
+         NSString *text = [badge valueForKey:@"text"];
+-        assert(([[text componentsSeparatedByString:@"—"] count] == 3) == !pass);
+-        if (pass) assert([text containsString:ErhaiWatts(0)]);
+-        p.inputValid = p.loadValid = YES; // a measured zero is not missing data
++        if (pass == 0) assert([[text componentsSeparatedByString:@"—"] count] == 3);
++        assert([text containsString:@"≈"] == (pass == 1));
++        if (pass == 2) assert([text containsString:ErhaiWatts(0)]);
+     }
+ }
+ 
