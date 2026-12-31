@@ -45,6 +45,7 @@ typedef struct {
     uint32_t charge_known;        /* last successful status/USB-online readings survive transient errors */
     uint8_t cursor, in_flight, enabled, slow_due;
     uint32_t cycles_done, responses, notifications, errors, timeouts, ignored;
+    uint32_t sample_epoch, cycle_epoch, completed_epoch; /* invalidate across cable, sleep and channel boundaries */
     uint32_t refresh_wanted;      /* a notification asked for a new cycle while one ran */
     int last_timeout;             /* the field the last timeout skipped, -1 none */
     /* the input current limit on a computer's port: what a standard port (SDP) gets, 0 to leave the firmware's; the port type the
@@ -86,6 +87,11 @@ void sheng_battmgr_keyboard(ShengBattmgr *b, int attached);
 uint32_t sheng_battmgr_enable_request(uint8_t out[SHENG_BATTMGR_ENABLE_BYTES]);
 /* Starts a refresh cycle (no effect while one runs: it is remembered and runs after). slow: also the fields that hardly change. */
 void sheng_battmgr_refresh(ShengBattmgr *b, int slow);
+/* Only a full refresh started after invalidation may publish power and time estimates. */
+void sheng_battmgr_invalidate_sample(ShengBattmgr *b);
+static inline int sheng_battmgr_sample_ready(const ShengBattmgr *b) {
+    return b->cycles_done && b->completed_epoch == b->sample_epoch;
+}
 /* The next request: the latest keyboard state, a due input current limit, or the running cycle's next field; 0 when nothing is to be
  * sent now (one in flight, or nothing due). */
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES]);

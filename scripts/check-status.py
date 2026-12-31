@@ -51,16 +51,24 @@ static void next_start(void) {
 }
 int main(void) {
     next_start();
-    /* start 11, music playing: 4.8 V x 1.6 A in, 383 mA out of the battery at 4.172 V */
-    struct lq_power p = lq_power_flow(1, 4800, 1603, 4172, -383);
-    CHECK(p.in_mw == 7694 && p.battery_mw == -1597 && p.load_mw == 9291);
-    p = lq_power_flow(1, 9000, 3000, 4300, 5000);   /* charging: what does not go into the cells runs the tablet */
-    CHECK(p.in_mw == 27000 && p.battery_mw == 21500 && p.load_mw == 5500);
-    p = lq_power_flow(0, 4800, 1603, 4000, -1000);  /* unplugged: a stale reading of the port counts for nothing */
-    CHECK(p.in_mw == 0 && p.battery_mw == -4000 && p.load_mw == 4000);
-    p = lq_power_flow(1, 0, 0, 4000, 500);          /* charging, port not read: no load rather than a negative one */
-    CHECK(p.in_mw == 0 && p.load_mw == 0);
-    CHECK(lq_power_flow(1, 20000, 6000, 4400, 12000).in_mw == 120000);
+    /* Port readings, independent signed cell readings, and an unplugged stale port. */
+    struct lq_power p = lq_power_flow(1, 1, 1, 4800, 1603, 1, 4172, -383);
+    CHECK(p.input_valid && p.battery_valid && p.load_valid && p.in_mw == 7694 && p.battery_mw == -1597 && p.load_mw == 9291);
+    p = lq_power_flow(1, 1, 1, 9000, 3000, 1, 4300, 5000);
+    CHECK(p.input_valid && p.load_valid && p.in_mw == 27000 && p.battery_mw == 21500 && p.load_mw == 5500);
+    p = lq_power_flow(1, 0, 1, 4800, 1603, 1, 4000, -1000);
+    CHECK(p.input_valid && p.load_valid && p.in_mw == 0 && p.battery_mw == -4000 && p.load_mw == 4000);
+    /* Pump active, port reads zero, and cells are charging: pumps are not a substitute meter. */
+    p = lq_power_flow(1, 1, 1, 8080, 0, 1, 3890, 2700);
+    CHECK(!p.input_valid && !p.load_valid && p.battery_valid && p.battery_mw == 10503);
+    p = lq_power_flow(1, 1, 1, 5000, 0, 1, 4000, 0);
+    CHECK(p.input_valid && p.battery_valid && p.load_valid && !p.in_mw && !p.battery_mw && !p.load_mw);
+    p = lq_power_flow(1, 1, 0, 9000, 3000, 1, 4200, 2000);
+    CHECK(!p.input_valid && p.battery_valid && !p.load_valid);  /* port read failed */
+    p = lq_power_flow(0, 1, 0, 9000, 3000, 0, 4200, 2000);
+    CHECK(!p.input_valid && !p.battery_valid && !p.load_valid); /* expired or different attach */
+    p = lq_power_flow(1, 1, 1, 9000, 3000, 0, 4200, 2000);
+    CHECK(p.input_valid && !p.battery_valid && !p.load_valid);
 
     CHECK(lq_mean_mhz(0, 3187ull * 1000000000, 0, 1000000000) == 3187);
     CHECK(lq_mean_mhz(5, 5 + 300ull * 500000000 + 1300ull * 500000000, 7, 1000000007) == 800);

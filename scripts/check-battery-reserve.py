@@ -15,6 +15,13 @@ static struct battery_state at(bool online, int percent, int ma, int mv) {
     return (struct battery_state){online, online, false, percent, mv, ma, 90, 45};
 }
 int main(void) {
+    struct battery_soc soc = {0};
+    CHECK(!battery_soc_update(&soc, true, false, 0));                    /* no first registration */
+    CHECK(battery_soc_update(&soc, true, true, 18) && soc.percent == 18);
+    CHECK(battery_soc_update(&soc, true, true, 19) && soc.percent == 19); /* charging on AC */
+    CHECK(battery_soc_update(&soc, true, false, 0) && soc.percent == 19); /* invalid poll */
+    CHECK(battery_soc_update(&soc, true, true, 20) && soc.percent == 20); /* fresh after wake */
+    CHECK(battery_soc_update(&soc, true, true, 0) && soc.percent == 0);   /* a real zero */
     struct battery_reserve r = {0};
     /* A charger that carries the load. */
     struct battery_state b = at(true, 50, 2000, 4000);

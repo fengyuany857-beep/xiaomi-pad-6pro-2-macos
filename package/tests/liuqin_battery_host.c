@@ -19,7 +19,7 @@ enum {BATTERY = 0x30, USB = 0x32, BOARD = 0x50};
 static const struct {int opcode, id; int32_t value;} profile[BmFields] = {
     [BmStatus] = {BATTERY, 0, 1}, [BmPresent] = {BATTERY, 2, 1}, [BmCapacity] = {BATTERY, 4, 7350},
     [BmVoltage] = {BATTERY, 7, 4100000}, [BmCurrent] = {BATTERY, 9, -500000}, [BmTemperature] = {BATTERY, 13, -120},
-    [BmCharge] = {BATTERY, 15, 6300000}, [BmTimeToEmpty] = {BATTERY, 21, 6000}, [BmTimeToFull] = {BATTERY, 20, 1200},
+    [BmCharge] = {BATTERY, 15, 6300000}, [BmTimeToEmpty] = {BATTERY, 21, 6000}, [BmTimeToFull] = {BATTERY, 20, 18000},
     [BmFull] = {BATTERY, 18, 8600000}, [BmDesign] = {BATTERY, 17, 8600000}, [BmCycles] = {BATTERY, 16, 44},
     [BmChargeType] = {BATTERY, 3, 1}, [BmThermalLevel] = {BATTERY, 10, 2}, [BmChargeCurrent] = {BATTERY, 12, 1000000},
     [BmUsbOnline] = {USB, 0, 1}, [BmUsbType] = {USB, 6, 1}, [BmUsbAdapter] = {USB, 7, 1},
@@ -41,7 +41,7 @@ static ShengBatterySnapshot sample(ShengBattmgr *b, Supply v)
 {
     uint8_t frame[24];
     const uint32_t prev = b->cycles_done;
-    sheng_battmgr_refresh(b, 1);
+    if (b->cursor == UINT8_MAX) sheng_battmgr_refresh(b, 1);
     while (b->cycles_done == prev) {
         const int field = b->cursor;
         assert(sheng_battmgr_next(b, frame) == sizeof frame);
@@ -84,10 +84,42 @@ int main(void)
     ShengBattmgr b;
     sheng_battmgr_init(&b);
     Supply pd = {1, 8, 8, 8, 1, 0, -1, -1, -1, 0};
-    ShengBatterySnapshot s = sample(&b, pd);
+    ShengBatterySnapshot s;
+    sheng_battmgr_snapshot(&b, &s);
+    assert(!s.charge_known && !sheng_battmgr_sample_ready(&b) && s.time_to_full_min == -1);
+    s = sample(&b, pd);
     assert(s.percent == 74 && s.charge_known && s.charging && !s.fully_charged);
     assert(s.voltage_mv == 4100 && s.current_ma == 500 && s.temperature == -120);
     assert(s.adapter_watts == 27 && s.adapter_ma == 3000);
+    assert(sheng_battmgr_sample_ready(&b) && s.time_to_full_min == 300);
+    Supply update = pd;
+    update.replace = BmCapacity; update.value = 7500;
+    assert(sample(&b, update).percent == 75);
+    update.replace = BmTimeToFull; update.value = 179;
+    assert(sample(&b, update).time_to_full_min == -1);
+    update.value = 1000; // seconds, but too short for the mAh deficit at the sampled current
+    assert(sample(&b, update).time_to_full_min == -1);
+    update.value = 0xffff;
+    assert(sample(&b, update).time_to_full_min == -1);
+    update.value = 14401;
+    assert(sample(&b, update).time_to_full_min == 241);
+    update.timeout = BmTimeToFull;
+    assert(sample(&b, update).time_to_full_min == -1);
+    update = pd; update.suspended = 1;
+    assert(sample(&b, update).time_to_full_min == -1);
+    update = pd; update.error = BmInputSuspend;
+    assert(sample(&b, update).time_to_full_min == -1);
+    update = pd; update.online = 0;
+    assert(sample(&b, update).time_to_full_min == -1);
+    sheng_battmgr_refresh(&b, 1);
+    sheng_battmgr_invalidate_sample(&b); // cable changed, or wake while a poll was still in flight
+    assert(!sheng_battmgr_sample_ready(&b));
+    assert(sample(&b, pd).time_to_full_min == -1);
+    assert(sample(&b, pd).time_to_full_min == 300);
+    update = pd; update.replace = BmCapacity; update.value = 11000;
+    assert(sample(&b, update).percent == 1); // valid dual-gauge fallback still works
+    update.error = BmGauge1Full;
+    assert(!sample(&b, update).charge_known);
     uint8_t frame[24];
     assert(sheng_battmgr_next(&b, frame) == 0);
     for (int port = 1; port <= 3; port += 2) {

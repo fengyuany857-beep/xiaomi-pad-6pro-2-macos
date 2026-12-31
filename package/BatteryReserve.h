@@ -29,6 +29,14 @@ struct battery_state {
 struct battery_reserve { bool draining, drawn; uint64_t since_ms; };
 struct battery_view { bool external, charging, warn, critical; int remaining_min; };
 
+/* Keep the previous UI capacity through a bad poll. Never register a source on an unknown reading. */
+struct battery_soc { bool known; int percent; };
+static inline bool battery_soc_update(struct battery_soc *soc, bool present, bool valid, int percent)
+{
+    if (present && valid) {soc->known = true; soc->percent = percent;}
+    return soc->known;
+}
+
 /* The firmware says "charging" at every source that is there; charging is what the battery takes. */
 static inline struct battery_view battery_reserve_next(struct battery_reserve *r, const struct battery_state *b, uint64_t now_ms)
 {
@@ -45,7 +53,7 @@ static inline struct battery_view battery_reserve_next(struct battery_reserve *r
     const bool empty = b->percent <= BATTERY_CRITICAL_PERCENT && b->millivolts > 0 && b->millivolts < BATTERY_CRITICAL_MV;
     v.critical = empty && (!b->online || settled);
     const int minutes = v.charging ? b->to_full_min : v.external ? -1 : b->to_empty_min;
-    v.remaining_min = minutes >= 0 ? minutes : BATTERY_UNKNOWN_MIN;
+    v.remaining_min = minutes >= (v.charging ? 1 : 0) && minutes < BATTERY_UNKNOWN_MIN ? minutes : BATTERY_UNKNOWN_MIN;
     return v;
 }
 

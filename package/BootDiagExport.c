@@ -403,10 +403,10 @@ static int unixnu_charger_diag SYSCTL_HANDLER_ARGS {
   }
   if (&native_battery_raw) {
     static const char f_raw[] BDE_DC =
-      "battery-raw: cap=%d g1=%d/%d g2=%d/%d temp=%d cur=%d valid=%x lastto=%d\n";
+      "battery-raw: cap=%d g1=%d/%d g2=%d/%d temp=%d cur=%d valid=%x lastto=%d ttf_raw=%d\n";
     const volatile int32_t *r = native_battery_raw;
     int n = snprintf(text + at, sizeof text - at, f_raw,
-                     r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]);
+                     r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]);
     if (n > 0) at += (size_t)n < sizeof text - at ? (size_t)n : sizeof text - at - 1;
   }
   if (&native_charger_stats) {

@@ -6,13 +6,24 @@
 #include <stdint.h>
 #endif
 
-// What flows through the tablet, in mW, as macOS names it in the battery's PowerTelemetryData: SystemPowerIn at the USB port,
-// BatteryPower into the cells (negative while they discharge) and SystemLoad, what is left for the tablet: the difference.
-struct lq_power {int64_t in_mw, battery_mw, load_mw;};
-static inline struct lq_power lq_power_flow(int external, int usb_mv, int usb_ma, int battery_mv, int battery_ma) {
-    struct lq_power p = {0, (int64_t)battery_mv * battery_ma / 1000, 0};
-    if (external && usb_mv > 0 && usb_ma > 0) p.in_mw = (int64_t)usb_mv * usb_ma / 1000;
-    if (p.in_mw > p.battery_mw) p.load_mw = p.in_mw - p.battery_mw;
+// What flows through the tablet, in mW. A zero is a reading only when its validity bit is set.
+struct lq_power {int64_t in_mw, battery_mw, load_mw; int input_valid, battery_valid, load_valid;};
+static inline struct lq_power lq_power_flow(int external_known, int external, int usb_valid, int usb_mv, int usb_ma,
+                                           int battery_valid, int battery_mv, int battery_ma) {
+    struct lq_power p = {0, 0, 0, 0, 0, 0};
+    p.battery_valid = battery_valid && battery_mv > 0;
+    if (p.battery_valid) p.battery_mw = (int64_t)battery_mv * battery_ma / 1000;
+    if (!external_known) return p;
+    if (!external) p.input_valid = 1;   // confirmed unplugged, not a stale port reading
+    else if (usb_valid && usb_mv > 0 && usb_ma >= 0) {
+        p.in_mw = (int64_t)usb_mv * usb_ma / 1000;
+        // A zero while charging, or less input than the cells take, is not a usable input sample.
+        p.input_valid = (usb_ma > 0 || p.battery_valid) && (!p.battery_valid || p.in_mw >= p.battery_mw);
+    }
+    if (p.input_valid && p.battery_valid && p.in_mw >= p.battery_mw) {
+        p.load_mw = p.in_mw - p.battery_mw;
+        p.load_valid = 1;
+    }
     return p;
 }
 

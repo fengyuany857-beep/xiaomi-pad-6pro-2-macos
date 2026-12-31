@@ -40,9 +40,10 @@ index bdb8f28..0bd33fd 100644
  }
 
  static NSString *barPower(ErhaiPowerSample power) {
-     if (!power.valid) return @"--";
+-    if (!power.valid) return @"--";
++    if (!power.valid) return @"—";
 -    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : ErhaiWatts(power.inputW);
-+    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : power.inputValid ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : @"--";
++    return barDraws(power) ? [NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)] : power.inputValid ? [NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)] : @"—";
  }
 
  static NSString *_Nullable barInput(ErhaiPowerSample power) {
@@ -88,8 +89,8 @@ index 5614261..1e6c2c9 100644
 -    _powerBadgePill.hidden = NO;
 -    _powerBadgePill.symbolName = power.batteryInstalled && power.online && power.loadW <= 0.0 ? @"bolt.fill" : nil;
 +    NSMutableArray<NSString *> *badges = [NSMutableArray array];
-+    if (power.loadValid) [badges addObject:[NSString stringWithFormat:L(@"panel.power.drawBadge"), ErhaiWatts(power.loadW)]];
-+    if (power.inputValid) [badges addObject:[NSString stringWithFormat:L(@"panel.power.inputBadge"), ErhaiWatts(power.inputW)]];
++    [badges addObject:[NSString stringWithFormat:L(@"panel.power.drawBadge"), power.loadValid ? ErhaiWatts(power.loadW) : @"—"]];
++    if (power.online) [badges addObject:[NSString stringWithFormat:L(@"panel.power.inputBadge"), power.inputValid ? ErhaiWatts(power.inputW) : @"—"]];
 +    NSString *badge = ErhaiJoin(badges);
 +    _powerBadgePill.hidden = !badges.count;
 +    _powerBadgePill.symbolName = power.charging && !power.loadValid ? @"bolt.fill" : nil;
@@ -140,26 +141,29 @@ index 265055e..b32c1a1 100644
      BOOL hasRawExt = regBool(batt, @"AppleRawExternalConnected", &rawExt);
      BOOL hasExt = regBool(batt, @kIOPMPSExternalConnectedKey, &ext);
 +    BOOL freshExternal = YES;
-+    if (regBool(batt, @"LiuqinBatteryExternalValid", &freshExternal) && !freshExternal) return out;
-     out.online = hasRawExt ? rawExt : ext;
++    regBool(batt, @"LiuqinBatteryExternalValid", &freshExternal);
+-    out.online = hasRawExt ? rawExt : ext;
++    out.online = freshExternal && (hasRawExt ? rawExt : ext);
 +    out.chargingValid = YES;
 +    regBool(batt, @"LiuqinBatteryChargingValid", &out.chargingValid);
      regBool(batt, @kIOPMPSIsChargingKey, &out.charging);
      regBool(batt, @"FullyCharged", &out.fullyCharged);
-@@ -602,8 +606,8 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+@@ -602,8 +606,10 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
          if (ErhaiRegInt(tel[@"SystemVoltageIn"], &vin) && vin > 0) out.inputMv = (uint32_t)vin;
          if (ErhaiRegInt(tel[@"SystemCurrentIn"], &iin) && iin > 0) out.inputMa = (uint32_t)iin;
 -        BOOL hasPin = ErhaiRegInt(tel[@"SystemPowerIn"], &pin);
 -        BOOL hasBatt = ErhaiRegInt(tel[@"BatteryPower"], &pbatt);
 -        BOOL hasLoad = ErhaiRegInt(tel[@"SystemLoad"], &load);
 -        telemetry = hasPin || hasBatt || hasLoad;
-+        out.inputValid = out.online && ErhaiRegInt(tel[@"SystemPowerIn"], &pin) && pin >= 0;
 +        out.batteryPowerValid = ErhaiRegInt(tel[@"BatteryPower"], &pbatt);
-+        out.loadValid = ErhaiRegInt(tel[@"SystemLoad"], &load) && load >= 0;
++        out.inputValid = freshExternal && ErhaiRegInt(tel[@"SystemPowerIn"], &pin) && pin >= 0;
++        // Old liuqin builds published a zero for missing input, even as the battery took power.
++        if (out.online && out.batteryPowerValid && pbatt > pin) out.inputValid = NO;
++        out.loadValid = freshExternal && ErhaiRegInt(tel[@"SystemLoad"], &load) && load >= 0 && (!out.online || out.inputValid);
 +        telemetry = out.inputValid || out.batteryPowerValid || out.loadValid;
      }
      out.valid = hasRawExt || hasExt || telemetry;
-@@ -612,13 +616,20 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+@@ -612,13 +618,20 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
      if (full) {
          int64_t cur = 0, max = 100, volt = 0, amp = 0, temp = 0, ttf = 0, tte = 0, fullCap = 0, cycles = 0;
 -        if (out.batteryInstalled && regInt(batt, @kIOPMPSCurrentCapacityKey, &cur)) {
@@ -184,7 +188,7 @@ index 265055e..b32c1a1 100644
 +        if (freshTemperature && regInt(batt, @"Temperature", &temp)) {
              out.temperatureC = (double)temp / 100.0;
              out.temperatureValid = out.temperatureC > -40.0 && out.temperatureC < 120.0;
-@@ -649,11 +660,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
+@@ -649,11 +662,9 @@ static BOOL readLimit(ErhaiSource *source, double *value, NSUInteger index) {
      }
 
 -    out.batteryW = pbatt ? (double)pbatt / 1000.0 : (double)out.voltageMv * out.amperageMa / 1e6;

@@ -107,8 +107,14 @@ void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
     b->keyboard_tries = 0;  /* periodic cycles retry an unacknowledged state, at most three sends per cycle */
     b->slow_due = slow || !(b->valid & (1u << BmFull));
     b->cursor = 0;
+    b->cycle_epoch = b->sample_epoch;
     b->in_flight = 0;
     skip_to_wanted(b);
+}
+
+void sheng_battmgr_invalidate_sample(ShengBattmgr *b)
+{
+    b->sample_epoch++;
 }
 
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES])
@@ -167,6 +173,7 @@ static int finish(ShengBattmgr *b)
     if (b->cursor == NO_CYCLE || b->cursor < BmFields) return 0;
     b->cursor = NO_CYCLE;
     b->cycles_done++;
+    b->completed_epoch = b->cycle_epoch;
     check_limit(b);
     if (b->refresh_wanted) {
         const int slow = b->refresh_wanted == 2;
@@ -267,12 +274,12 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     const int cap_ok = HAS(BmCapacity) && V(BmCapacity) >= 0 && V(BmCapacity) <= 10000;
     int percent = cap_ok ? (V(BmCapacity) + 50) / 100 : (full > 0 ? (int)((remaining * 100 + full / 2) / full) : 0);
     s->percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-    s->charge_known = full > 0 || HAS(BmCapacity);
+    s->charge_known = full > 0 || cap_ok;
     s->charging = s->external && status == 1;
     s->fully_charged = s->external && (status == 4 || s->percent == 100);
     s->critical = s->present && s->external_known && !s->external && s->percent <= 2;
     s->voltage_mv = HAS(BmVoltage) ? V(BmVoltage) / 1000 : 0;
-    s->current_ma = HAS(BmCurrent) ? -V(BmCurrent) / 1000 : 0;
+    s->current_ma = HAS(BmCurrent) ? -(V(BmCurrent) / 1000) : 0;
     /* -40 to 90 C; the firmware answers a fixed out-of-range value when it has no reading */
     s->temperature_valid = HAS(BmTemperature) && V(BmTemperature) >= -4000 && V(BmTemperature) <= 9000;
     s->temperature = s->temperature_valid ? V(BmTemperature) : 0;
@@ -283,7 +290,18 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
     /* The gauge reports times in seconds, and a negative or huge value when it has none. */
     s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;
-    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 3600 ? V(BmTimeToFull) / 60 : -1;
+    s->time_to_full_min = -1;
+    if (sheng_battmgr_sample_ready(b) && HAS(BmTimeToFull) && (b->valid & (1u << BmStatus)) &&
+        (b->valid & (1u << BmUsbOnline)) && HAS(BmCurrent) && s->charging && !s->fully_charged && s->current_ma > 0 &&
+        s->charge_known && HAS(BmInputSuspend) && V(BmInputSuspend) == 0) {
+        const int seconds = V(BmTimeToFull);
+        /* Keep the firmware's documented seconds. Reject a value that cannot plausibly cover the remaining mAh,
+         * even at twice the sampled charge current. Close to full, round a positive estimate up, never down to zero. */
+        if (seconds > 0 && seconds != 0xffff && seconds < 100 * 3600 && (s->percent > 95 || seconds >= 180) &&
+            s->full_mah > 0 && s->raw_mah > 0 && s->raw_mah <= s->full_mah &&
+            (int64_t)seconds * s->current_ma * 2 >= (int64_t)(s->full_mah - s->raw_mah) * 3600)
+            s->time_to_full_min = (seconds + 59) / 60;
+    }
     if (s->external) {
         const int adapter = HAS(BmUsbAdapter) && V(BmUsbAdapter) > 0 ? V(BmUsbAdapter) : HAS(BmUsbType) ? V(BmUsbType) : 0;
         s->adapter_family = family(adapter);
