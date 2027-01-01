@@ -105,6 +105,7 @@ public:
     uint32_t skippedLoads = 0, partialCopies = 0;
     uint64_t savedBytes = 0;
     uint32_t conversions = 0;                          // each of which left another compute pipeline and other push constants behind
+    uint32_t emptyBinCandidates = 0, emptyBinPasses = 0;
     uint64_t tuningFlags = 0;
     PassBucket buckets[kTargetKindCount] = {};
 

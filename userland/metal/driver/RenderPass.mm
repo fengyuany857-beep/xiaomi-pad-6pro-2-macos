@@ -390,11 +390,14 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
                 .samples = uint8_t(_samples),
             });
         }
-        const bool bins = (recording.tuningFlags & liuqin::kFlagEmptyBins) &&
+        const bool emptyBinCandidate =
             kind == TargetKind::SurfLin && _colors == 1 && _samples == 1 && _layers == 1 &&
             !_depth.texture && !_stencil.texture && colors[0].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD &&
             colors[0].storeOp == VK_ATTACHMENT_STORE_OP_STORE && colors[0].resolveMode == VK_RESOLVE_MODE_NONE &&
             std::strcmp(getprogname(), "WindowServer") == 0;
+        if (emptyBinCandidate) ++recording.emptyBinCandidates;
+        const bool bins = (recording.tuningFlags & liuqin::kFlagEmptyBins) && emptyBinCandidate;
+        if (bins) ++recording.emptyBinPasses;
         tu_liuqin_pass_begin(bins);
         vkCmdBeginRendering(commands, &rendering);
         for (PassPart *part : parts)

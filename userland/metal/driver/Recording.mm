@@ -161,6 +161,7 @@ static void measureComposition(const Recording &recording, uint64_t ns) {
         uint64_t trimmed = 0, blend = 0, fetch = 0;
         unsigned reused = 0, draws = 0;
         unsigned count = 0, late = 0, passes = 0, full = 0, copies = 0, conversions = 0;
+        unsigned emptyBinCandidates = 0, emptyBinPasses = 0;
         PassBucket buckets[kTargetKindCount] = {};
     };
     static thread_local Sample sample;
@@ -188,6 +189,8 @@ static void measureComposition(const Recording &recording, uint64_t ns) {
     sample.partial += recording.partialCopies;
     sample.savedBytes += recording.savedBytes;
     sample.conversions += recording.conversions;
+    sample.emptyBinCandidates += recording.emptyBinCandidates;
+    sample.emptyBinPasses += recording.emptyBinPasses;
     for (size_t i = 0; i < kTargetKindCount; i++) {
         sample.buckets[i].passes += recording.buckets[i].passes;
         sample.buckets[i].fullPasses += recording.buckets[i].fullPasses;
@@ -200,10 +203,11 @@ static void measureComposition(const Recording &recording, uint64_t ns) {
         sample.buckets[i].fetchPixels += recording.buckets[i].fetchPixels;
     }
     if (++sample.count == 120) {
-        os_log(OS_LOG_DEFAULT, "liuqin-compose n=120 avg_us=%llu late=%u passes=%u full=%u area_kpx=%llu copied_targets=%u conversions=%u skipped=%u partial=%u saved_kib=%llu trimmed_px=%llu loads=%u clears=%u stores=%u",
+        os_log(OS_LOG_DEFAULT, "liuqin-compose n=120 avg_us=%llu late=%u passes=%u full=%u area_kpx=%llu copied_targets=%u conversions=%u skipped=%u partial=%u saved_kib=%llu trimmed_px=%llu loads=%u clears=%u stores=%u empty_bin_candidates=%u empty_bin_enabled=%u",
                sample.us / 120, sample.late, sample.passes, sample.full, sample.pixels / 1000,
                sample.copies, sample.conversions, sample.skipped, sample.partial, sample.savedBytes / 1024,
-               sample.trimmed, sample.loads, sample.clears, sample.stores);
+               sample.trimmed, sample.loads, sample.clears, sample.stores,
+               sample.emptyBinCandidates, sample.emptyBinPasses);
         os_log(OS_LOG_DEFAULT, "liuqin-draw n=120 groups=%u reused_states=%u blend_bounds_kpx=%llu fetch_bounds_kpx=%llu",
                sample.draws, sample.reused, sample.blend / 1000, sample.fetch / 1000);
         char bucketText[512];

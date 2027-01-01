@@ -187,7 +187,7 @@ with tempfile.TemporaryDirectory() as tmp:
     log.write_text(
         'liuqin-frame n=120 invalid=0 half=0 prepare_us=20 submit_to_start_us=2500 turn_copy_us=1800 finish_us=30 late=0 queue_late=0 turn_late=0 submit_call_us=40 after_submit_us=2460 missing=0 early=0 reversed=0 future=0\n'
         'liuqin-wall n=120 late=0 total_us=4350 prepare_us=20 submit_call_us=40 gpu_n=120 turn_total_ns=216000000\n'
-        'liuqin-compose n=120 avg_us=4200 late=0 passes=960 full=950 area_kpx=1200000 copied_targets=0 conversions=0 skipped=0 partial=0 saved_kib=0 trimmed_px=0 loads=900 clears=60 stores=960\n'
+        'liuqin-compose n=120 avg_us=4200 late=0 passes=960 full=950 area_kpx=1200000 copied_targets=0 conversions=0 skipped=0 partial=0 saved_kib=0 trimmed_px=0 loads=900 clears=60 stores=960 empty_bin_candidates=42 empty_bin_enabled=0\n'
         'liuqin-draw n=120 groups=3840 reused_states=240 blend_bounds_kpx=6000000 fetch_bounds_kpx=900000\n'
         'liuqin-buckets n=120 flags=0x0 fields=p/f/l/c/g/akpx/bkpx/fkpx surf_lin=600/600/600/0/2400/900000/4800000/600000 surf_copy=0/0/0/0/0/0/0/0 priv=240/240/200/40/960/200000/800000/200000 priv_pfv=120/110/100/20/480/100000/400000/100000 shared=0/0/0/0/0/0/0/0 memless=0/0/0/0/0/0/0/0 other=0/0/0/0/0/0/0/0\n'
         'liuqin-pass task_us=4200 passes=8 timed=8 dropped=0 invalid=0 sum_us=4050 flags=0x0 kinds=surf_lin:2400/4,surf_copy:0/0,priv:1050/2,priv_pfv:600/2,shared:0/0,memless:0/0,other:0/0 top=#0:surf_lin:2880x1800:80:L:g8:1200\n'
@@ -195,6 +195,7 @@ with tempfile.TemporaryDirectory() as tmp:
     out = subprocess.check_output([sys.executable, root / 'scripts/summarize-composition.py', log], text=True)
     for marker in ('buckets groups=1', 'surf_lin=600/600/600/0/2400/900000/4800000/600000',
                    'priv_pfv=120/110/100/20/480/100000/400000/100000',
+                   'empty_bin_candidates=42',
                    'pass samples=1 avg_task_us=4200.0 avg_sum_us=4050.0',
                    'surf_lin_us=2400.0/task (600.0/pass, n=4)'):
         assert marker in out, out

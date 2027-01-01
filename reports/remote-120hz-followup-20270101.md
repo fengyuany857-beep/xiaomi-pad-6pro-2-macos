@@ -46,3 +46,7 @@
 ## 验证边界
 
 本报告没有把任何候选项宣称为已验证的性能提升。电池同步修复仍是源码变更，平板当前运行的旧镜像尚未验证该修复。
+
+## 本轮代码推进
+
+为了让下一次实机 A/B 具备可审计的命中率，`Recording` 现在额外累计 `empty_bin_candidates` 和 `empty_bin_enabled`，并把两项写入 `liuqin-compose`。bit 3 关闭时只增加计数，不改变渲染路径。离线 `check-p8.py`、`check-p6.py` 和既有采样解析均已通过。
