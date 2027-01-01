@@ -7,14 +7,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-$portableBin = Join-Path $repo "portable-git\usr\bin"
+$portableCandidates = @(
+    (Join-Path $PSScriptRoot "portable-git\usr\bin"),
+    (Join-Path $PSScriptRoot "..\portable-git\usr\bin"),
+    (Join-Path $PSScriptRoot "..\..\portable-git\usr\bin")
+)
+$portableBin = $portableCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 function Resolve-Tool([string]$name, [string]$fallback) {
     $found = Get-Command $name -ErrorAction SilentlyContinue
     if ($found) { return $found.Source }
     if (Test-Path $fallback) { return $fallback }
-    throw "找不到 $name。请确认便携 Git 位于工作区的 portable-git 目录。"
+    throw "找不到 $name。请确认系统已安装 OpenSSH，或便携 Git 位于当前文件夹、上一级或上两级的 portable-git 目录。"
 }
 
 $ssh = Resolve-Tool "ssh.exe" (Join-Path $portableBin "ssh.exe")
