@@ -23,6 +23,14 @@ jobs:
           xcode-select -p
           swift --version
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check development environment
+        run: python3 scripts/check-dev-environment.py --strict-macos
+
       - name: Build and package app
         working-directory: tools/Liuqin120HzProbe
         run: |
