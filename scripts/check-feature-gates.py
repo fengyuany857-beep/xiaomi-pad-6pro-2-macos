@@ -8,6 +8,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import liuqin_variant
 
+SCHEDULER = Path(__file__).resolve().parents[1] / 'drivers' / 'LiuqinGpu' / 'core' / 'GpuScheduler.cpp'
+SCHEDULER_HEADER = Path(__file__).resolve().parents[1] / 'drivers' / 'LiuqinGpu' / 'core' / 'GpuScheduler.h'
+scheduler_text = SCHEDULER.read_text()
+scheduler_header = SCHEDULER_HEADER.read_text()
+if '"gpu-ring-depth"' not in scheduler_text or 'ringDepth_=DefaultRingDepth' not in scheduler_header:
+    raise SystemExit('GPU ring-depth gate is missing its default fallback')
+if 'requested>=1u && requested<=MaxRingDepth' not in scheduler_text:
+    raise SystemExit('GPU ring-depth gate is missing its bounded range')
+if '>=ringDepth_)return false' not in scheduler_text:
+    raise SystemExit('GPU scheduler does not use the gated ring depth')
+
 
 def args_for(value):
     old = os.environ.get('LIUQIN_GPU_PRIME')

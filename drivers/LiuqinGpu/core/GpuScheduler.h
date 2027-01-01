@@ -46,7 +46,7 @@ public:
     enum : size_t {MaxIbs=(GpuMaxInput-sizeof(GpuSubmit))/sizeof(GpuIb)};
     /* A queue's next job waits in software while two of its jobs are on the ring: one runs, one is ready behind it, and a process that
      * submits many stands in front of everyone else's work with no more than that. */
-    enum : unsigned {RingDepth=2};
+    enum : unsigned {DefaultRingDepth=2,MaxRingDepth=4};
     /* The caller's lock serializes everything but complete() and takeDone(). */
     /* fence: where the CP writes the number of the newest submission that is done, before it raises the interrupt. */
     bool init(NativeAdrenoRing *,const volatile uint32_t *fence);
@@ -80,6 +80,7 @@ private:
     uint64_t done_at_=0;                               /* when the newest job ended; under completion_ */
     bool halted_=false;
     bool yielded_=false;
+    unsigned ringDepth_=DefaultRingDepth;
     uint32_t words_[MaxIbs*4]{};
     bool runnable(GpuJob *);
     IOReturn emit(GpuJob *);
