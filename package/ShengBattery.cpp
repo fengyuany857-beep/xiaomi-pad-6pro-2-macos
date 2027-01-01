@@ -145,6 +145,7 @@ class ShengBattery : public IOPMPowerSource {
     bool connectorArmed = false;
     bool cableKnown = false, usbDisconnected = false, usbOnlineKnown = false, usbOnline = false;
     battery_soc displaySOC = {};
+    bool publishRawExternal = true;                  // boot argument battery-raw-external=0 restores the old fallback
     bool logWakeSample = false, logSleepSample = false;
     uint32_t cableGeneration = 0;
     IOTimerEventSource *authTimer = nullptr;
@@ -462,7 +463,7 @@ class ShengBattery : public IOPMPowerSource {
             // percentage is allowed to rise. Keep it tied to the physical
             // PMIC supply, even when BatteryReserve temporarily reports that
             // a weak source does not carry the system load.
-            flag("AppleRawExternalConnected", s.external);
+            if (publishRawExternal) flag("AppleRawExternalConnected", s.external);
         }
         if (s.external_known && s.status_known) setIsCharging(view.charging);
         setAtWarnLevel(view.warn);
@@ -763,6 +764,9 @@ public:
         PE_parse_boot_argn("charge-auth", &authentication, sizeof authentication);
         chargeMode = chargeModeValid((int)authentication) ? (int)authentication : 0;
         __atomic_store_n(&gFastCharge, chargeMode, __ATOMIC_RELEASE);
+        uint32_t rawExternal = 1;
+        if (PE_parse_boot_argn("battery-raw-external", &rawExternal, sizeof rawExternal))
+            publishRawExternal = rawExternal != 0;
         sheng_charge_auth_init(&auth, chargeMode ? &kChargeCrypto : nullptr, allowedChargers(chargeMode));
         uint32_t ma = 0;
         if (PE_parse_boot_argn("usb-sdp-ma", &ma, sizeof ma)) bm.sdp_limit_ua = ma > 3000 ? 3000000u : ma * 1000u;

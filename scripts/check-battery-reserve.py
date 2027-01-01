@@ -7,8 +7,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'package' / 'ShengBattery.cpp'
-if 'flag("AppleRawExternalConnected", s.external);' not in SOURCE.read_text():
+source_text = SOURCE.read_text()
+if 'if (publishRawExternal) flag("AppleRawExternalConnected", s.external);' not in source_text:
     raise SystemExit('battery source is missing AppleRawExternalConnected publication')
+if 'bool publishRawExternal = true;' not in source_text or 'PE_parse_boot_argn("battery-raw-external", &rawExternal' not in source_text:
+    raise SystemExit('battery source is missing the raw external fallback gate')
 print('battery source: AppleRawExternalConnected publication: PASS')
 MAIN = r"""
 #include <stdio.h>
