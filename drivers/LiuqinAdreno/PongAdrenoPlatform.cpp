@@ -685,6 +685,15 @@ static void gpu_dcvs_loop(void *, wait_result_t)
 
     uint32_t mhz[PongAdrenoPowerLevelCount + 1] = {}; // by level, 1 the lowest
     for (unsigned l = 1; l <= PongAdrenoPowerLevelCount; ++l) mhz[l] = PongAdrenoPowerLevels[PongAdrenoPowerLevelCount - l].hz / 1000000u;
+    // Keep the measured 710 MHz touch floor by default, but make the gesture
+    // floor selectable for a fixed on-device A/B. A compositor queue that
+    // remains above one 120 Hz frame can test 815 or 900 MHz without rebuilding
+    // the policy, while the thermal ceiling below still wins.
+    unsigned touch_mhz = LQ_GPU_INPUT_MHZ;
+    PE_parse_boot_argn("gpu-touch-mhz", &touch_mhz, sizeof(touch_mhz));
+    if (!touch_mhz) touch_mhz = LQ_GPU_INPUT_MHZ;
+    if (touch_mhz > mhz[PongAdrenoPowerLevelCount]) touch_mhz = mhz[PongAdrenoPowerLevelCount];
+    if (touch_mhz < mhz[1]) touch_mhz = mhz[1];
     struct lq_gpu_load load = {};
     unsigned cur = PongAdrenoPowerLevelCount; // started at top (level 13 = 900 MHz)
     native_gpu_dcvs[0] = 1;
@@ -766,7 +775,7 @@ static void gpu_dcvs_loop(void *, wait_result_t)
                 touch_end = t + boost_abs;
             }
             uint64_t least = 0;
-            if (t < touch_end) least = LQ_GPU_INPUT_MHZ;
+            if (t < touch_end) least = touch_mhz;
             else if (t < wake_end) least = cur_mhz * 2u > 580u ? cur_mhz * 2u : 580u;
             if (starting && least < 815) least = 815; // thermal ceiling still applies below
             const unsigned least_level = lq_gpu_level_for(mhz, PongAdrenoPowerLevelCount, least);

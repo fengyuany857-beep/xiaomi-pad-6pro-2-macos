@@ -25,6 +25,8 @@ assert "[touch hid latency] reports=%u last_us=%u max_us=%u over_8333=%u" in boo
 assert "return vsync_hz >= 120 ? 8u : 16u;" in policy
 assert "unsigned poll_ms = lq_gpu_dcvs_poll_ms(hz);" in platform
 assert "PE_parse_boot_argn(\"gpu-dcvs-poll-ms\"" in platform
+assert "PE_parse_boot_argn(\"gpu-touch-mhz\"" in platform
+assert "if (t < touch_end) least = touch_mhz;" in platform
 assert "if (poll_ms < 4) poll_ms = 4;" in platform
 assert "if (poll_ms > 50) poll_ms = 50;" in platform
 assert "IOSleep(poll_ms);" in platform
