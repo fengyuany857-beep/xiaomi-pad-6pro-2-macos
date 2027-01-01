@@ -1,0 +1,1115 @@
+# Codemagic CI for the private Xiaomi Pad 6 Pro (liuqin) macOS charging-test branch.
+# Title: liuqin 0.1.19 电量同步与 120Hz 候选版
+# Baseline: upstream fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.2.6
+#           (246ff2e217f07de25142be9f5ec5ab3659e93a6d)
+# Upstream build scripts and dependency locks are used unchanged. No secrets in this file.
+
+workflows:
+  runner-probe:
+    name: runner probe
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: 26.6
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Check Apple silicon runner, full Xcode, disk, network and host tests
+        script: |
+          set -euo pipefail
+          echo "=== runner ==="
+          uname -a
+          uname -m
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          echo "=== disk ==="
+          df -h /
+          df -k /
+          echo "=== Xcode ==="
+          xcode-select -p
+          xcodebuild -version
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          DEV="$(xcode-select -p)"
+          test -d "$DEV/Platforms/iPhoneOS.platform"
+          echo "full Xcode platform present: $DEV/Platforms/iPhoneOS.platform"
+          xcrun --sdk macosx --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          echo "=== tools ==="
+          python3 --version
+          python3 -m pip --version || true
+          command -v clang cc git curl brew make
+          command -v docker zig ld.lld llvm-objcopy dpkg-deb fdtput zstd || true
+          brew --version | head -2 || true
+          git --version
+          if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD_OK"; else echo "SUDO_NEEDS_PASSWORD"; fi
+          echo "=== network ==="
+          for u in \
+            "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw" \
+            "https://github.com" \
+            "https://raw.githubusercontent.com/fangjiejiee/xiaomi-pad-6pro-2-macos/0.2.6/docs/BUILD.md" \
+            "https://ports.ubuntu.com/ubuntu-ports/" \
+            "https://static.rust-lang.org" \
+            "https://micro.mamba.pm" \
+            "https://gitlab.freedesktop.org"; do
+            curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code} %{time_total}s %{url_effective}\n" "$u" || true
+          done
+          echo "=== host tests ==="
+          python3 ci/charge-test/check-ota.py
+          python3 scripts/check-usb-input-limit.py
+          python3 scripts/check-charge-auth.py
+          python3 scripts/check-battery-reserve.py
+          python3 scripts/check-status.py
+
+  charge-test-macos:
+    name: liuqin 0.1.19 电量同步与 120Hz 候选版 - macOS 负载与 pack
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'p9/liuqin-0.1.19'
+          include: true
+          source: true
+    environment:
+      groups:
+        - charge-test
+      xcode: 26.6
+      vars:
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+        CHARGE_TEST_TITLE: "liuqin 0.1.19 电量同步与 120Hz 候选版"
+    scripts:
+      - name: Preflight - provenance, Apple silicon, full Xcode, disk, network, host tests
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          mkdir -p "$ART/logs" "$ART/test-results" "$ART/provenance" "$ART/verification"
+          sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+          PROV="$ART/provenance/provenance.txt"
+          {
+            echo "package: liuqin 0.1.19 电量同步与 120Hz 候选版"
+            echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "build_id: ${CM_BUILD_ID:-unknown}"
+            echo "commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            git -C "$CM_BUILD_DIR" log -5 --format='%H %s'
+            echo "upstream_baseline: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.2.6 246ff2e217f07de25142be9f5ec5ab3659e93a6d"
+            echo "shengbattmgr_c_sha256: $(sha package/ShengBattmgr.c)"
+          } | tee "$PROV"
+          cp docs/0.1.19-HANDOFF.md ci/charge-test/README.md "$ART/provenance/"
+
+          echo "=== runner ===" | tee "$ART/logs/runner.txt"
+          uname -a | tee -a "$ART/logs/runner.txt"
+          uname -m | tee -a "$ART/logs/runner.txt"
+          [ "$(uname -m)" = arm64 ] || { echo "Apple silicon (arm64) runner required" >&2; exit 1; }
+          sw_vers | tee -a "$ART/logs/runner.txt"
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu | tee -a "$ART/logs/runner.txt"
+
+          echo "=== disk ===" | tee -a "$ART/logs/runner.txt"
+          df -h / | tee -a "$ART/logs/runner.txt"
+          AVAIL_KB=$(df -k "$HOME" | awk 'NR==2 {print $4}')
+          AVAIL_GIB=$((AVAIL_KB / 1024 / 1024))
+          echo "available_home_GiB=$AVAIL_GIB" | tee -a "$ART/logs/runner.txt"
+          if [ "$AVAIL_GIB" -lt 100 ]; then
+            echo "ERROR: less than 100 GiB free; docs/BUILD.md estimates about 120 GB needed" >&2
+            exit 1
+          fi
+
+          echo "=== Xcode ===" | tee -a "$ART/logs/runner.txt"
+          xcode-select -p | tee -a "$ART/logs/runner.txt" || true
+          xcodebuild -version | tee -a "$ART/logs/runner.txt" || true
+          ls -d /Applications/Xcode*.app 2>/dev/null | tee -a "$ART/logs/runner.txt" || true
+          PICKED_XCODE=""
+          CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+          if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$CURRENT_DEV"; fi
+          if [ -z "$PICKED_XCODE" ] && [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
+            PICKED_XCODE="$DEVELOPER_DIR"
+          fi
+          if [ -z "$PICKED_XCODE" ]; then
+            for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                             /Applications/Xcode.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+              if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$candidate"; break; fi
+            done
+          fi
+          [ -n "$PICKED_XCODE" ] || { echo "ERROR: no full Xcode with Platforms/iPhoneOS.platform found" >&2; exit 1; }
+          export DEVELOPER_DIR="$PICKED_XCODE"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" | tee -a "$ART/logs/runner.txt"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$CM_ENV"
+          xcrun --sdk macosx --show-sdk-version | tee -a "$ART/logs/runner.txt"
+          xcrun --sdk iphoneos --show-sdk-version | tee -a "$ART/logs/runner.txt" || true
+          python3 --version | tee -a "$ART/logs/runner.txt"
+          git --version | tee -a "$ART/logs/runner.txt"
+          if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD_OK" | tee -a "$ART/logs/runner.txt"; else echo "SUDO_NEEDS_PASSWORD" | tee -a "$ART/logs/runner.txt"; fi
+
+          echo "=== network ===" | tee "$ART/logs/network.txt"
+          for u in \
+            "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw" \
+            "https://github.com" \
+            "https://raw.githubusercontent.com/fangjiejiee/xiaomi-pad-6pro-2-macos/0.2.6/docs/BUILD.md" \
+            "https://ports.ubuntu.com/ubuntu-ports/" \
+            "https://static.rust-lang.org" \
+            "https://micro.mamba.pm" \
+            "https://gitlab.freedesktop.org" \
+            "https://ftp.gnu.org/gnu/mtools/" \
+            "https://dl.google.com/android/repository/" \
+            "https://conda.anaconda.org/conda-forge/" \
+            "https://wkms-public.apple.com/" \
+            "https://pypi.org/simple/fonttools/"; do
+            if code=$(curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code}" "$u"); then
+              echo "$code $u" | tee -a "$ART/logs/network.txt"
+            else
+              echo "000 $u" | tee -a "$ART/logs/network.txt"
+              echo "ERROR: network check failed for $u" >&2; exit 1
+            fi
+          done
+
+          echo "=== host tests ==="
+          python3 ci/charge-test/check-ota.py
+          : > "$ART/test-results/host-tests.txt"
+          python3 drivers/ShengHidInput/test_touch_send.py
+          python3 scripts/check-boot-archive.py
+          python3 scripts/check-p5.py
+          python3 scripts/check-p6.py
+          python3 scripts/check-p8.py
+          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status check-sleep check-gpu-levels check-memory-speed check-wifi-address check-low-memory; do
+            echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
+            python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+            echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
+          done
+
+      - name: Build macOS boot payload and installer pack from source (P8 scripts/locks)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          LOG="$ART/logs"
+          MIPAD="$HOME/mipad"
+          mkdir -p "$LOG" "$ART/provenance" "$ART/verification"
+          if [ -z "${DEVELOPER_DIR:-}" ] || [ ! -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
+            CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+            if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then
+              DEVELOPER_DIR="$CURRENT_DEV"
+            else
+              for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                               /Applications/Xcode.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+                if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then DEVELOPER_DIR="$candidate"; break; fi
+              done
+            fi
+          fi
+          [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ] || { echo "full Xcode missing" >&2; exit 1; }
+          export DEVELOPER_DIR
+          rm -rf "$MIPAD"
+          mkdir -p "$MIPAD"
+          cp -R "$CM_BUILD_DIR" "$MIPAD/source"
+          cd "$MIPAD/source"
+          START_EPOCH=$(date +%s)
+          echo "$START_EPOCH" > "$ART/build-start-epoch.txt"
+          sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+          echo "BUILD_START_UTC=$(date -u -r "$START_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          echo "ShengBattmgr.c path: $(pwd)/package/ShengBattmgr.c"
+          echo "ShengBattmgr.c sha256 before build: $(sha package/ShengBattmgr.c)" | tee "$LOG/shengbattmgr-before.txt"
+          git rev-parse HEAD:package/ShengBattmgr.c | tee "$LOG/shengbattmgr-blob.txt"
+
+          collect_failure() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              set +e
+              echo "===== build failed (exit $rc); collecting diagnostics =====" >&2
+              df -h "$MIPAD" | tee -a "$LOG/disk.txt" >&2
+              find "$MIPAD/UniXNU/out" -type f -name '*.log' -size -5M 2>/dev/null | head -40 | while read -r f; do
+                echo "--- $f (tail) ---" >&2
+                tail -n 60 "$f" >&2
+              done
+            fi
+            exit "$rc"
+          }
+          trap collect_failure EXIT
+
+          for step in tools sources images driver; do
+            echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            t0=$(date +%s)
+            bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
+            dt=$(( $(date +%s) - t0 ))
+            echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+            df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          done
+          python3 scripts/check-gpu-core.py --unixnu "$MIPAD/UniXNU"
+          python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
+          import pathlib, sys
+          image = pathlib.Path(sys.argv[1]).read_bytes()
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'liuqin-turn ubwc_stage=', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
+              if marker not in image:
+                  raise SystemExit(f'Missing P8 marker: {marker!r}')
+          print('P8 TurnipMetal markers verified')
+          PYMARK
+          echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          (
+            export RUSTUP_HOME="$MIPAD/tools/rustup" CARGO_HOME="$MIPAD/tools/cargo"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export PYTHONDONTWRITEBYTECODE=1 PIP_CACHE_DIR="$MIPAD/tools/pip-cache" PIP_DISABLE_PIP_VERSION_CHECK=1 XDG_CACHE_HOME="$MIPAD/tools/cache"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng" CLANG_BIN="$MIPAD/tools/uefi-toolchain/"
+            export UNIXNU_IPSW_BUILD=26C5035r UNIXNU_XNU_TARGET=macosx
+            export UNIXNU_KERNELCACHE="$MIPAD/UniXNU/out/ipsw/26C5035r/kernelcache.decompressed"
+            python3 scripts/prepare-macos-install.py --page-size 16k
+          ) 2>&1 | tee "$LOG/macos-prepare-macos-install.log"
+          echo "STEP prepare-macos-install DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
+          df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          for step in system; do
+            echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            t0=$(date +%s)
+            bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
+            dt=$(( $(date +%s) - t0 ))
+            echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+            df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          done
+          echo "=== STEP uefi-preflight START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          if [ ! -x "$MIPAD/tools/bin/fdtget" ] && [ ! -x "$MIPAD/tools/env/bin/fdtget" ]; then
+            brew install dtc
+            mkdir -p "$MIPAD/tools/bin"
+            for tool_name in fdtget fdtput fdtdump; do
+              if [ -x "$(brew --prefix)/bin/$tool_name" ]; then ln -sf "$(brew --prefix)/bin/$tool_name" "$MIPAD/tools/bin/$tool_name"; fi
+            done
+          fi
+          (
+            cd "$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/tree"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng"
+            python3 scripts/prepare-uefi-overlay.py
+            python3 scripts/build-liuqin-dtb.py
+            python3 scripts/check-liuqin.py
+          ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
+          echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
+          echo "=== STEP pack 0.1.19 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+            [ -d "$bt" ] && make -C "$bt" -j1 2>&1 | tee "$LOG/macos-basetools-j1.log" || true
+          done
+          if ! bash scripts/build-mac.sh pack 0.1.19 2>&1 | tee "$LOG/macos-pack-0.1.19.log"; then
+            echo "pack 0.1.19 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.19.log"
+            for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+              if [ -d "$bt" ]; then
+                make -C "$bt/VfrCompile" clean || true
+                make -C "$bt" -j1 2>&1 | tee -a "$LOG/macos-basetools-j1.log"
+              fi
+            done
+            bash scripts/build-mac.sh pack 0.1.19 2>&1 | tee -a "$LOG/macos-pack-0.1.19.log"
+          fi
+          dt=$(( $(date +%s) - t0 ))
+          echo "STEP pack 0.1.19 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+          echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
+          trap - EXIT
+
+          python3 "$CM_BUILD_DIR/ci/charge-test/verify-macos-build.py" \
+            --mipad "$MIPAD" --source "$MIPAD/source" --started "$START_EPOCH" --out "$ART/verification" \
+            2>&1 | tee "$LOG/verify-shengbattmgr.log"
+
+          WORK="$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos"
+          for f in payload/payload.json boot/boot.json package.manifest.json tree/build/native-legacy-display/build-report.json; do
+            [ -f "$WORK/$f" ] && cp "$WORK/$f" "$ART/provenance/$(basename "$f")" || true
+          done
+          mkdir -p "$ART/logs/unixnu"
+          find "$MIPAD/UniXNU/out" -type f -name '*.log' -size -10M 2>/dev/null | while read -r f; do
+            rel="${f#$MIPAD/UniXNU/out/}"
+            flat=$(echo "$rel" | tr '/' '_')
+            cp "$f" "$ART/logs/unixnu-$flat" 2>/dev/null || true
+          done
+
+          ZSTD="$MIPAD/tools/env/bin/zstd"
+          [ -x "$ZSTD" ] || ZSTD=$(command -v zstd)
+          [ -n "$ZSTD" ] || { echo "zstd not found" >&2; exit 1; }
+          EDK2=$(ls -d "$MIPAD"/UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "edk2 tree: $EDK2"
+          tar -C "$MIPAD" -cf - pack/0.1.19 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
+          shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
+          cat "$ART/charge-pack.tar.zst.sha256"
+          ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
+      - name: Queue verified installer assembly if enabled
+        script: |
+          python3 ci/charge-test/ota.py chain
+    artifacts:
+      - cm-artifacts/charge-pack.tar.zst
+      - cm-artifacts/charge-pack.tar.zst.sha256
+      - cm-artifacts/build-start-epoch.txt
+      - cm-artifacts/verification/*
+      - cm-artifacts/test-results/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/logs/*
+
+  charge-test-linux:
+    name: liuqin 0.1.19 电量同步与 120Hz 候选版 - Linux 组装 installer.img
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      groups:
+        - charge-test
+      vars:
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CHARGE_TEST_TITLE: "liuqin 0.1.19 电量同步与 120Hz 候选版"
+    scripts:
+      - name: Install Linux packaging dependencies
+        script: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gcc-aarch64-linux-gnu clang lld llvm device-tree-compiler zstd dpkg dpkg-dev \
+            make gcc libc6-dev python3 python3-pip ca-certificates curl
+          python3 --version
+          python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
+          if ! python3 -c "import fontTools" >/dev/null 2>&1; then
+            python3 -m pip install --quiet --break-system-packages fonttools || python3 -m pip install --quiet --user fonttools
+          fi
+          for t in aarch64-linux-gnu-gcc clang ld.lld llvm-objcopy fdtput dtc zstd dpkg-deb make; do
+            command -v "$t" >/dev/null || { echo "missing required tool: $t" >&2; exit 1; }
+          done
+          echo "packaging dependencies OK"
+      - name: Fetch and verify macOS pack artifact
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/logs" "$CM_BUILD_DIR/cm-artifacts/provenance" "$CM_BUILD_DIR/cm-artifacts/verification" "$CM_BUILD_DIR/cm-artifacts/test-results"
+          python3 "$CM_BUILD_DIR/ci/charge-test/fetch-pack-artifact.py" \
+            --repo "$CM_BUILD_DIR" --stage "$CM_BUILD_DIR/macos-stage" --artifacts "$CM_BUILD_DIR/cm-artifacts" \
+            2>&1 | tee "$CM_BUILD_DIR/cm-artifacts/logs/linux-fetch-pack.log"
+      - name: Build installer.img and installer.json (upstream build-installer.py)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          cd "$CM_BUILD_DIR"
+          EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "using pack/0.1.19 and edk2=$EDK2"
+          python3 scripts/build-installer.py \
+            --pack pack/0.1.19 --edk2 "$EDK2" \
+            --changes "liuqin 0.1.19 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
+          python3 ci/charge-test/verify-macos-build.py --installer installer.img \
+            --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+          img = Path('installer.img')
+          meta = json.loads(Path('installer.json').read_text())
+          digest = hashlib.sha256(img.read_bytes()).hexdigest()
+          assert meta['sha256'] == digest, (meta['sha256'], digest)
+          assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
+          assert meta['version'] == '0.1.19', meta['version']
+          assert 'liuqin 0.1.19 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          art = Path('cm-artifacts')
+          (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
+          shutil.copy2(img, art / 'installer.img')
+          shutil.copy2('installer.json', art / 'installer.json')
+          check = dict(title='liuqin 0.1.19 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+                       sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
+                       changes=meta.get('changes'), ok=True)
+          (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
+          print(json.dumps(check, indent=2, ensure_ascii=False))
+          PY
+          cp ci/charge-test/README.md docs/0.1.19-HANDOFF.md "$ART/provenance/"
+          cp installer.json "$ART/verification/installer.json"
+          ls -lh installer.img installer.json "$ART/installer.img.sha256"
+      - name: Summarize final delivery files
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          {
+            echo "# liuqin 0.1.19 电量同步与 120Hz 候选版"
+            echo
+            echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.2.6 (246ff2e217f07de25142be9f5ec5ab3659e93a6d)"
+            echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            echo "- installer.img sha256: $(cat "$ART/installer.img.sha256" | awk '{print $1}')"
+            echo "- installer.img bytes: $(stat -c %s "$ART/installer.img")"
+            echo "- installer.json:"
+            cat "$ART/installer.json"
+            echo
+            echo "- verification:"
+            cat "$ART/macos-stage/verification/verification.json"
+            cat "$ART/verification/installer-contents.json"
+          } > "$ART/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md"
+    artifacts:
+      - cm-artifacts/installer.img
+      - cm-artifacts/installer.json
+      - cm-artifacts/installer.img.sha256
+      - cm-artifacts/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md
+      - cm-artifacts/logs/*
+      - cm-artifacts/verification/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/macos-stage/logs/*
+      - cm-artifacts/macos-stage/test-results/*
+      - cm-artifacts/macos-stage/provenance/*
+      - cm-artifacts/macos-stage/verification/*
+
+  charge-test-package:
+    name: liuqin 0.1.19 电量同步与 120Hz 候选版 - macOS 交叉组装 installer.img
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - charge-test
+      xcode: 26.6
+      vars:
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CHARGE_TEST_TITLE: "liuqin 0.1.19 电量同步与 120Hz 候选版"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Install cross-packaging tools (Zig, dpkg, dtc, fontTools)
+        script: |
+          set -euo pipefail
+          brew install zig dpkg dtc zstd
+          command -v zig dpkg-deb fdtput zstd
+          zig version
+          dpkg-deb --version
+          python3 --version
+          python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
+          mkdir -p "$HOME/pkg-python"
+          python3 -m pip install --quiet --target "$HOME/pkg-python" fonttools
+          PYTHONPATH="$HOME/pkg-python" python3 -c "import tomllib, fontTools; print('fontTools OK')"
+      - name: Fetch and verify macOS pack artifact
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/logs" "$CM_BUILD_DIR/cm-artifacts/provenance" "$CM_BUILD_DIR/cm-artifacts/verification" "$CM_BUILD_DIR/cm-artifacts/test-results"
+          export PATH="$(brew --prefix)/bin:$PATH"
+          python3 "$CM_BUILD_DIR/ci/charge-test/fetch-pack-artifact.py" \
+            --repo "$CM_BUILD_DIR" --stage "$CM_BUILD_DIR/macos-stage" --artifacts "$CM_BUILD_DIR/cm-artifacts" \
+            2>&1 | tee "$CM_BUILD_DIR/cm-artifacts/logs/mac-package-fetch-pack.log"
+      - name: Build installer.img and installer.json with upstream build-installer.py (cross tools)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          cd "$CM_BUILD_DIR"
+          CROSS="$HOME/cross-bin"; mkdir -p "$CROSS"
+          export ZIG_BIN="$(command -v zig)"
+          cat > "$CROSS/aarch64-linux-gnu-gcc" <<'EOF'
+          #!/bin/bash
+          exec "${ZIG_BIN:?}" cc -target aarch64-linux-musl "$@"
+          EOF
+          chmod +x "$CROSS"/*
+          LLVM_PREFIX="$(brew --prefix llvm@21 2>/dev/null || brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld@21 2>/dev/null || brew --prefix lld)"
+          [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "missing clang in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLVM_PREFIX/bin/llvm-objcopy" ] || { echo "missing llvm-objcopy in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLD_PREFIX/bin/ld.lld" ] || { echo "missing ld.lld in $LLD_PREFIX"; exit 1; }
+          GTAR=""
+          for cand in "$(command -v gtar || true)" "$(brew --prefix gnu-tar)/bin/gtar" "$(brew --prefix)/bin/gtar" "$(brew --prefix)/opt/gnu-tar/bin/gtar" "$(brew --prefix)/Cellar/gnu-tar"/*/bin/gtar; do
+            if [ -n "$cand" ] && [ -x "$cand" ]; then GTAR="$cand"; break; fi
+          done
+          [ -x "$GTAR" ] || { echo "GNU tar (gtar) not found"; exit 1; }
+          ln -sf "$GTAR" "$CROSS/tar"
+          echo "using gnu tar: $GTAR"
+          export PATH="$CROSS:$(brew --prefix)/bin:$PATH"
+          export CLANG="$LLVM_PREFIX/bin/clang" LLD="$LLD_PREFIX/bin/ld.lld" OBJCOPY="$LLVM_PREFIX/bin/llvm-objcopy"
+          "$CROSS/aarch64-linux-gnu-gcc" --version
+          "$CLANG" --version
+          "$LLD" --version
+          chmod +x scripts/build-start-stage.sh
+          EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "using pack/0.1.19 and edk2=$EDK2"
+          export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
+          python3 scripts/build-installer.py \
+            --pack pack/0.1.19 --edk2 "$EDK2" \
+            --changes "liuqin 0.1.19 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
+          python3 ci/charge-test/verify-macos-build.py --installer installer.img \
+            --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+          img = Path('installer.img')
+          meta = json.loads(Path('installer.json').read_text())
+          digest = hashlib.sha256(img.read_bytes()).hexdigest()
+          assert meta['sha256'] == digest, (meta['sha256'], digest)
+          assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
+          assert meta['version'] == '0.1.19', meta['version']
+          assert 'liuqin 0.1.19 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          art = Path('cm-artifacts')
+          (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
+          shutil.copy2(img, art / 'installer.img')
+          shutil.copy2('installer.json', art / 'installer.json')
+          check = dict(title='liuqin 0.1.19 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+                       sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
+                       changes=meta.get('changes'), ok=True)
+          (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
+          print(json.dumps(check, indent=2, ensure_ascii=False))
+          PY
+          cp ci/charge-test/README.md docs/0.1.19-HANDOFF.md "$ART/provenance/"
+          cp installer.json "$ART/verification/installer.json"
+          ls -lh installer.img installer.json "$ART/installer.img.sha256"
+      - name: Summarize final delivery files
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          {
+            echo "# liuqin 0.1.19 电量同步与 120Hz 候选版"
+            echo
+            echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.2.6 (246ff2e217f07de25142be9f5ec5ab3659e93a6d)"
+            echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            echo "- installer.img sha256: $(awk '{print $1}' "$ART/installer.img.sha256")"
+            echo "- installer.img bytes: $(stat -f %z "$ART/installer.img")"
+            echo "- installer.json:"
+            cat "$ART/installer.json"
+            echo
+            echo "- verification:"
+            cat "$ART/macos-stage/verification/verification.json"
+            cat "$ART/verification/installer-contents.json"
+          } > "$ART/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md"
+      - name: Prepare GitHub draft if enabled
+        script: |
+          python3 ci/charge-test/ota.py draft
+    artifacts:
+      - cm-artifacts/installer.img
+      - cm-artifacts/installer.json
+      - cm-artifacts/installer.img.sha256
+      - cm-artifacts/DELIVERY-liuqin 0.1.19 电量同步与 120Hz 候选版.md
+      - cm-artifacts/logs/*
+      - cm-artifacts/verification/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/macos-stage/logs/*
+      - cm-artifacts/macos-stage/test-results/*
+      - cm-artifacts/macos-stage/provenance/*
+      - cm-artifacts/macos-stage/verification/*
+
+# Manual-dispatch-only 0.1.20 preparation workflows. 19 workflows above remain unchanged.
+  charge-test-macos-20:
+    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - macOS 负载与 pack
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - charge-test
+      xcode: 26.6
+      vars:
+        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_PACK_DIR: "pack/0.1.20"
+        OTA_WORKFLOW_ID: "charge-test-package-20"
+        PACK_WORKFLOW_ID: "charge-test-macos-20"
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
+        LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
+    scripts:
+      - name: Preflight - provenance, Apple silicon, full Xcode, disk, network, host tests
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          mkdir -p "$ART/logs" "$ART/test-results" "$ART/provenance" "$ART/verification"
+          HEAD_COMMIT="$(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+          HEAD_TREE="$(git -C "$CM_BUILD_DIR" rev-parse "HEAD^{tree}")"
+          git -C "$CM_BUILD_DIR" merge-base --is-ancestor "$LIUQIN_EXPECTED_COMMIT" "$HEAD_COMMIT" || { echo "expected 20 commit is not an ancestor" >&2; exit 1; }
+          [ "$(git -C "$CM_BUILD_DIR" rev-parse "${LIUQIN_EXPECTED_COMMIT}^{tree}")" = "$LIUQIN_EXPECTED_TREE" ] || { echo "expected 20 commit/tree mismatch" >&2; exit 1; }
+          sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+          PROV="$ART/provenance/provenance.txt"
+          {
+            echo "package: liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "build_id: ${CM_BUILD_ID:-unknown}"
+            echo "commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            git -C "$CM_BUILD_DIR" log -5 --format='%H %s'
+            echo "upstream_baseline: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 521019d6c244082653b61a24c4ecaab3224fbc78"
+            echo "shengbattmgr_c_sha256: $(sha package/ShengBattmgr.c)"
+          } | tee "$PROV"
+          cp docs/0.1.20-HANDOFF.md ci/charge-test/README.md "$ART/provenance/"
+
+          echo "=== runner ===" | tee "$ART/logs/runner.txt"
+          uname -a | tee -a "$ART/logs/runner.txt"
+          uname -m | tee -a "$ART/logs/runner.txt"
+          [ "$(uname -m)" = arm64 ] || { echo "Apple silicon (arm64) runner required" >&2; exit 1; }
+          sw_vers | tee -a "$ART/logs/runner.txt"
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu | tee -a "$ART/logs/runner.txt"
+
+          echo "=== disk ===" | tee -a "$ART/logs/runner.txt"
+          df -h / | tee -a "$ART/logs/runner.txt"
+          AVAIL_KB=$(df -k "$HOME" | awk 'NR==2 {print $4}')
+          AVAIL_GIB=$((AVAIL_KB / 1024 / 1024))
+          echo "available_home_GiB=$AVAIL_GIB" | tee -a "$ART/logs/runner.txt"
+          if [ "$AVAIL_GIB" -lt 100 ]; then
+            echo "ERROR: less than 100 GiB free; docs/BUILD.md estimates about 120 GB needed" >&2
+            exit 1
+          fi
+
+          echo "=== Xcode ===" | tee -a "$ART/logs/runner.txt"
+          xcode-select -p | tee -a "$ART/logs/runner.txt" || true
+          xcodebuild -version | tee -a "$ART/logs/runner.txt" || true
+          ls -d /Applications/Xcode*.app 2>/dev/null | tee -a "$ART/logs/runner.txt" || true
+          PICKED_XCODE=""
+          CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+          if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$CURRENT_DEV"; fi
+          if [ -z "$PICKED_XCODE" ] && [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
+            PICKED_XCODE="$DEVELOPER_DIR"
+          fi
+          if [ -z "$PICKED_XCODE" ]; then
+            for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                             /Applications/Xcode.app/Contents/Developer \
+                             $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+              if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then PICKED_XCODE="$candidate"; break; fi
+            done
+          fi
+          [ -n "$PICKED_XCODE" ] || { echo "ERROR: no full Xcode with Platforms/iPhoneOS.platform found" >&2; exit 1; }
+          export DEVELOPER_DIR="$PICKED_XCODE"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" | tee -a "$ART/logs/runner.txt"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$CM_ENV"
+          xcrun --sdk macosx --show-sdk-version | tee -a "$ART/logs/runner.txt"
+          xcrun --sdk iphoneos --show-sdk-version | tee -a "$ART/logs/runner.txt" || true
+          python3 --version | tee -a "$ART/logs/runner.txt"
+          git --version | tee -a "$ART/logs/runner.txt"
+          if sudo -n true 2>/dev/null; then echo "SUDO_NOPASSWD_OK" | tee -a "$ART/logs/runner.txt"; else echo "SUDO_NEEDS_PASSWORD" | tee -a "$ART/logs/runner.txt"; fi
+
+          echo "=== network ===" | tee "$ART/logs/network.txt"
+          for u in \
+            "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw" \
+            "https://github.com" \
+            "https://raw.githubusercontent.com/fangjiejiee/xiaomi-pad-6pro-2-macos/0.5.26/docs/BUILD.md" \
+            "https://ports.ubuntu.com/ubuntu-ports/" \
+            "https://static.rust-lang.org" \
+            "https://micro.mamba.pm" \
+            "https://gitlab.freedesktop.org" \
+            "https://ftp.gnu.org/gnu/mtools/" \
+            "https://dl.google.com/android/repository/" \
+            "https://conda.anaconda.org/conda-forge/" \
+            "https://wkms-public.apple.com/" \
+            "https://pypi.org/simple/fonttools/"; do
+            if code=$(curl -sS -I -L --max-time 30 -o /dev/null -w "%{http_code}" "$u"); then
+              echo "$code $u" | tee -a "$ART/logs/network.txt"
+            else
+              echo "000 $u" | tee -a "$ART/logs/network.txt"
+              echo "ERROR: network check failed for $u" >&2; exit 1
+            fi
+          done
+
+          echo "=== host tests ==="
+          python3 ci/charge-test/check-ota.py
+          : > "$ART/test-results/host-tests.txt"
+          python3 drivers/ShengHidInput/test_touch_send.py
+          python3 scripts/check-boot-archive.py
+          python3 scripts/check-p5.py
+          python3 scripts/check-p6.py
+          python3 scripts/check-p8.py
+          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status check-sleep check-gpu-levels check-memory-speed check-wifi-address check-low-memory; do
+            echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
+            python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+            echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
+          done
+
+      - name: Build macOS boot payload and installer pack from source (P8 scripts/locks)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          LOG="$ART/logs"
+          MIPAD="$HOME/mipad"
+          mkdir -p "$LOG" "$ART/provenance" "$ART/verification"
+          if [ -z "${DEVELOPER_DIR:-}" ] || [ ! -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ]; then
+            CURRENT_DEV="$(xcode-select -p 2>/dev/null || true)"
+            if [ -n "$CURRENT_DEV" ] && [ -d "$CURRENT_DEV/Platforms/iPhoneOS.platform" ]; then
+              DEVELOPER_DIR="$CURRENT_DEV"
+            else
+              for candidate in /Applications/Xcode_26.6.app/Contents/Developer /Applications/Xcode-26.6.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*-26.*.app/Contents/Developer /Applications/Xcode_26.*.app/Contents/Developer 2>/dev/null | sort -rV) \
+                               /Applications/Xcode.app/Contents/Developer \
+                               $(ls -d /Applications/Xcode*.app/Contents/Developer 2>/dev/null | sort -rV); do
+                if [ -n "$candidate" ] && [ -d "$candidate/Platforms/iPhoneOS.platform" ]; then DEVELOPER_DIR="$candidate"; break; fi
+              done
+            fi
+          fi
+          [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/Platforms/iPhoneOS.platform" ] || { echo "full Xcode missing" >&2; exit 1; }
+          export DEVELOPER_DIR
+          rm -rf "$MIPAD"
+          mkdir -p "$MIPAD"
+          cp -R "$CM_BUILD_DIR" "$MIPAD/source"
+          cd "$MIPAD/source"
+          START_EPOCH=$(date +%s)
+          echo "$START_EPOCH" > "$ART/build-start-epoch.txt"
+          sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+          echo "BUILD_START_UTC=$(date -u -r "$START_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          echo "ShengBattmgr.c path: $(pwd)/package/ShengBattmgr.c"
+          echo "ShengBattmgr.c sha256 before build: $(sha package/ShengBattmgr.c)" | tee "$LOG/shengbattmgr-before.txt"
+          git rev-parse HEAD:package/ShengBattmgr.c | tee "$LOG/shengbattmgr-blob.txt"
+
+          collect_failure() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              set +e
+              echo "===== build failed (exit $rc); collecting diagnostics =====" >&2
+              df -h "$MIPAD" | tee -a "$LOG/disk.txt" >&2
+              find "$MIPAD/UniXNU/out" -type f -name '*.log' -size -5M 2>/dev/null | head -40 | while read -r f; do
+                echo "--- $f (tail) ---" >&2
+                tail -n 60 "$f" >&2
+              done
+            fi
+            exit "$rc"
+          }
+          trap collect_failure EXIT
+
+          for step in tools sources images driver; do
+            echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            t0=$(date +%s)
+            bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
+            dt=$(( $(date +%s) - t0 ))
+            echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+            df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          done
+          python3 scripts/check-gpu-core.py --unixnu "$MIPAD/UniXNU"
+          python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
+          import pathlib, sys
+          image = pathlib.Path(sys.argv[1]).read_bytes()
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'liuqin-turn ubwc_stage=', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
+              if marker not in image:
+                  raise SystemExit(f'Missing P8 marker: {marker!r}')
+          print('P8 TurnipMetal markers verified')
+          PYMARK
+          echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          (
+            export RUSTUP_HOME="$MIPAD/tools/rustup" CARGO_HOME="$MIPAD/tools/cargo"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export PYTHONDONTWRITEBYTECODE=1 PIP_CACHE_DIR="$MIPAD/tools/pip-cache" PIP_DISABLE_PIP_VERSION_CHECK=1 XDG_CACHE_HOME="$MIPAD/tools/cache"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng" CLANG_BIN="$MIPAD/tools/uefi-toolchain/"
+            export UNIXNU_IPSW_BUILD=26C5035r UNIXNU_XNU_TARGET=macosx
+            export UNIXNU_KERNELCACHE="$MIPAD/UniXNU/out/ipsw/26C5035r/kernelcache.decompressed"
+            python3 scripts/prepare-macos-install.py --page-size 16k
+          ) 2>&1 | tee "$LOG/macos-prepare-macos-install.log"
+          echo "STEP prepare-macos-install DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
+          df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          for step in system; do
+            echo "=== STEP $step START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+            t0=$(date +%s)
+            bash scripts/build-mac.sh "$step" 2>&1 | tee "$LOG/macos-$step.log"
+            dt=$(( $(date +%s) - t0 ))
+            echo "STEP $step DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+            df -h "$MIPAD" | tee -a "$LOG/disk.txt"
+          done
+          echo "=== STEP uefi-preflight START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          if [ ! -x "$MIPAD/tools/bin/fdtget" ] && [ ! -x "$MIPAD/tools/env/bin/fdtget" ]; then
+            brew install dtc
+            mkdir -p "$MIPAD/tools/bin"
+            for tool_name in fdtget fdtput fdtdump; do
+              if [ -x "$(brew --prefix)/bin/$tool_name" ]; then ln -sf "$(brew --prefix)/bin/$tool_name" "$MIPAD/tools/bin/$tool_name"; fi
+            done
+          fi
+          (
+            cd "$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos/tree"
+            export PATH="$MIPAD/tools/bin:$MIPAD/tools/env/bin:$MIPAD/tools/cargo/bin:$MIPAD/tools/mtools/bin:$MIPAD/tools/platform-tools:/usr/bin:/bin:/usr/sbin:/sbin"
+            export UNIXNU_DEVICE="$MIPAD/source" UNIXNU_UEFI="$MIPAD/uefi-sheng"
+            python3 scripts/prepare-uefi-overlay.py
+            python3 scripts/build-liuqin-dtb.py
+            python3 scripts/check-liuqin.py
+          ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
+          echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
+          echo "=== STEP pack 0.1.20 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          t0=$(date +%s)
+          for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+            [ -d "$bt" ] && make -C "$bt" -j1 2>&1 | tee "$LOG/macos-basetools-j1.log" || true
+          done
+          if ! bash scripts/build-mac.sh pack 0.1.20 2>&1 | tee "$LOG/macos-pack-0.1.20.log"; then
+            echo "pack 0.1.20 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.20.log"
+            for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
+              if [ -d "$bt" ]; then
+                make -C "$bt/VfrCompile" clean || true
+                make -C "$bt" -j1 2>&1 | tee -a "$LOG/macos-basetools-j1.log"
+              fi
+            done
+            bash scripts/build-mac.sh pack 0.1.20 2>&1 | tee -a "$LOG/macos-pack-0.1.20.log"
+          fi
+          dt=$(( $(date +%s) - t0 ))
+          echo "STEP pack 0.1.20 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+          echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
+          trap - EXIT
+
+          python3 "$CM_BUILD_DIR/ci/charge-test/verify-macos-build.py" \
+            --mipad "$MIPAD" --source "$MIPAD/source" --started "$START_EPOCH" --out "$ART/verification" \
+            2>&1 | tee "$LOG/verify-shengbattmgr.log"
+
+          WORK="$MIPAD/UniXNU/out/liuqin/macos-27.3-26C5035r/liuqin_macos"
+          for f in payload/payload.json boot/boot.json package.manifest.json tree/build/native-legacy-display/build-report.json; do
+            [ -f "$WORK/$f" ] && cp "$WORK/$f" "$ART/provenance/$(basename "$f")" || true
+          done
+          mkdir -p "$ART/logs/unixnu"
+          find "$MIPAD/UniXNU/out" -type f -name '*.log' -size -10M 2>/dev/null | while read -r f; do
+            rel="${f#$MIPAD/UniXNU/out/}"
+            flat=$(echo "$rel" | tr '/' '_')
+            cp "$f" "$ART/logs/unixnu-$flat" 2>/dev/null || true
+          done
+
+          ZSTD="$MIPAD/tools/env/bin/zstd"
+          [ -x "$ZSTD" ] || ZSTD=$(command -v zstd)
+          [ -n "$ZSTD" ] || { echo "zstd not found" >&2; exit 1; }
+          EDK2=$(ls -d "$MIPAD"/UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "edk2 tree: $EDK2"
+          tar -C "$MIPAD" -cf - pack/0.1.20 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
+          shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
+          cat "$ART/charge-pack.tar.zst.sha256"
+          ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
+      - name: Queue verified installer assembly if enabled
+        script: |
+          python3 ci/charge-test/ota.py chain
+    artifacts:
+      - cm-artifacts/charge-pack.tar.zst
+      - cm-artifacts/charge-pack.tar.zst.sha256
+      - cm-artifacts/build-start-epoch.txt
+      - cm-artifacts/verification/*
+      - cm-artifacts/test-results/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/logs/*
+
+
+  charge-test-linux-20:
+    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - Linux 组装 installer.img
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      groups:
+        - charge-test
+      vars:
+        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_PACK_DIR: "pack/0.1.20"
+        OTA_WORKFLOW_ID: "charge-test-package-20"
+        PACK_WORKFLOW_ID: "charge-test-macos-20"
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
+        LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
+    scripts:
+      - name: Install Linux packaging dependencies
+        script: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gcc-aarch64-linux-gnu clang lld llvm device-tree-compiler zstd dpkg dpkg-dev \
+            make gcc libc6-dev python3 python3-pip ca-certificates curl
+          python3 --version
+          python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
+          if ! python3 -c "import fontTools" >/dev/null 2>&1; then
+            python3 -m pip install --quiet --break-system-packages fonttools || python3 -m pip install --quiet --user fonttools
+          fi
+          for t in aarch64-linux-gnu-gcc clang ld.lld llvm-objcopy fdtput dtc zstd dpkg-deb make; do
+            command -v "$t" >/dev/null || { echo "missing required tool: $t" >&2; exit 1; }
+          done
+          echo "packaging dependencies OK"
+      - name: Fetch and verify macOS pack artifact
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/logs" "$CM_BUILD_DIR/cm-artifacts/provenance" "$CM_BUILD_DIR/cm-artifacts/verification" "$CM_BUILD_DIR/cm-artifacts/test-results"
+          python3 "$CM_BUILD_DIR/ci/charge-test/fetch-pack-artifact.py" \
+            --repo "$CM_BUILD_DIR" --stage "$CM_BUILD_DIR/macos-stage" --artifacts "$CM_BUILD_DIR/cm-artifacts" \
+            2>&1 | tee "$CM_BUILD_DIR/cm-artifacts/logs/linux-fetch-pack.log"
+      - name: Build installer.img and installer.json (upstream build-installer.py)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          cd "$CM_BUILD_DIR"
+          EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "using pack/0.1.20 and edk2=$EDK2"
+          python3 scripts/build-installer.py \
+            --pack pack/0.1.20 --edk2 "$EDK2" \
+            --changes "liuqin 0.1.20 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
+          python3 ci/charge-test/verify-macos-build.py --installer installer.img \
+            --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+          img = Path('installer.img')
+          meta = json.loads(Path('installer.json').read_text())
+          digest = hashlib.sha256(img.read_bytes()).hexdigest()
+          assert meta['sha256'] == digest, (meta['sha256'], digest)
+          assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
+          assert meta['version'] == '0.1.20', meta['version']
+          assert 'liuqin 0.1.20 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          art = Path('cm-artifacts')
+          (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
+          shutil.copy2(img, art / 'installer.img')
+          shutil.copy2('installer.json', art / 'installer.json')
+          check = dict(title='liuqin 0.1.20 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+                       sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
+                       changes=meta.get('changes'), ok=True)
+          (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
+          print(json.dumps(check, indent=2, ensure_ascii=False))
+          PY
+          cp ci/charge-test/README.md docs/0.1.20-HANDOFF.md "$ART/provenance/"
+          cp installer.json "$ART/verification/installer.json"
+          ls -lh installer.img installer.json "$ART/installer.img.sha256"
+      - name: Summarize final delivery files
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          {
+            echo "# liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo
+            echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 (521019d6c244082653b61a24c4ecaab3224fbc78)"
+            echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            echo "- installer.img sha256: $(cat "$ART/installer.img.sha256" | awk '{print $1}')"
+            echo "- installer.img bytes: $(stat -c %s "$ART/installer.img")"
+            echo "- installer.json:"
+            cat "$ART/installer.json"
+            echo
+            echo "- verification:"
+            cat "$ART/macos-stage/verification/verification.json"
+            cat "$ART/verification/installer-contents.json"
+          } > "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+    artifacts:
+      - cm-artifacts/installer.img
+      - cm-artifacts/installer.json
+      - cm-artifacts/installer.img.sha256
+      - cm-artifacts/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md
+      - cm-artifacts/logs/*
+      - cm-artifacts/verification/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/macos-stage/logs/*
+      - cm-artifacts/macos-stage/test-results/*
+      - cm-artifacts/macos-stage/provenance/*
+      - cm-artifacts/macos-stage/verification/*
+
+
+  charge-test-package-20:
+    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - macOS 交叉组装 installer.img
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      groups:
+        - charge-test
+      xcode: 26.6
+      vars:
+        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_PACK_DIR: "pack/0.1.20"
+        OTA_WORKFLOW_ID: "charge-test-package-20"
+        PACK_WORKFLOW_ID: "charge-test-macos-20"
+        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
+        LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Install cross-packaging tools (Zig, dpkg, dtc, fontTools)
+        script: |
+          set -euo pipefail
+          brew install zig dpkg dtc zstd
+          command -v zig dpkg-deb fdtput zstd
+          zig version
+          dpkg-deb --version
+          python3 --version
+          python3 -c "import sys, tomllib; assert sys.version_info >= (3, 11), sys.version"
+          mkdir -p "$HOME/pkg-python"
+          python3 -m pip install --quiet --target "$HOME/pkg-python" fonttools
+          PYTHONPATH="$HOME/pkg-python" python3 -c "import tomllib, fontTools; print('fontTools OK')"
+      - name: Fetch and verify macOS pack artifact
+        script: |
+          set -euo pipefail
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/logs" "$CM_BUILD_DIR/cm-artifacts/provenance" "$CM_BUILD_DIR/cm-artifacts/verification" "$CM_BUILD_DIR/cm-artifacts/test-results"
+          export PATH="$(brew --prefix)/bin:$PATH"
+          python3 "$CM_BUILD_DIR/ci/charge-test/fetch-pack-artifact.py" \
+            --repo "$CM_BUILD_DIR" --stage "$CM_BUILD_DIR/macos-stage" --artifacts "$CM_BUILD_DIR/cm-artifacts" \
+            2>&1 | tee "$CM_BUILD_DIR/cm-artifacts/logs/mac-package-fetch-pack.log"
+      - name: Build installer.img and installer.json with upstream build-installer.py (cross tools)
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          cd "$CM_BUILD_DIR"
+          CROSS="$HOME/cross-bin"; mkdir -p "$CROSS"
+          export ZIG_BIN="$(command -v zig)"
+          cat > "$CROSS/aarch64-linux-gnu-gcc" <<'EOF'
+          #!/bin/bash
+          exec "${ZIG_BIN:?}" cc -target aarch64-linux-musl "$@"
+          EOF
+          chmod +x "$CROSS"/*
+          LLVM_PREFIX="$(brew --prefix llvm@21 2>/dev/null || brew --prefix llvm)"
+          LLD_PREFIX="$(brew --prefix lld@21 2>/dev/null || brew --prefix lld)"
+          [ -x "$LLVM_PREFIX/bin/clang" ] || { echo "missing clang in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLVM_PREFIX/bin/llvm-objcopy" ] || { echo "missing llvm-objcopy in $LLVM_PREFIX"; exit 1; }
+          [ -x "$LLD_PREFIX/bin/ld.lld" ] || { echo "missing ld.lld in $LLD_PREFIX"; exit 1; }
+          GTAR=""
+          for cand in "$(command -v gtar || true)" "$(brew --prefix gnu-tar)/bin/gtar" "$(brew --prefix)/bin/gtar" "$(brew --prefix)/opt/gnu-tar/bin/gtar" "$(brew --prefix)/Cellar/gnu-tar"/*/bin/gtar; do
+            if [ -n "$cand" ] && [ -x "$cand" ]; then GTAR="$cand"; break; fi
+          done
+          [ -x "$GTAR" ] || { echo "GNU tar (gtar) not found"; exit 1; }
+          ln -sf "$GTAR" "$CROSS/tar"
+          echo "using gnu tar: $GTAR"
+          export PATH="$CROSS:$(brew --prefix)/bin:$PATH"
+          export CLANG="$LLVM_PREFIX/bin/clang" LLD="$LLD_PREFIX/bin/ld.lld" OBJCOPY="$LLVM_PREFIX/bin/llvm-objcopy"
+          "$CROSS/aarch64-linux-gnu-gcc" --version
+          "$CLANG" --version
+          "$LLD" --version
+          chmod +x scripts/build-start-stage.sh
+          EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
+          echo "using pack/0.1.20 and edk2=$EDK2"
+          export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
+          python3 scripts/build-installer.py \
+            --pack pack/0.1.20 --edk2 "$EDK2" \
+            --changes "liuqin 0.1.20 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
+          python3 ci/charge-test/verify-macos-build.py --installer installer.img \
+            --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
+          python3 - <<'PY'
+          import hashlib, json, shutil
+          from pathlib import Path
+          img = Path('installer.img')
+          meta = json.loads(Path('installer.json').read_text())
+          digest = hashlib.sha256(img.read_bytes()).hexdigest()
+          assert meta['sha256'] == digest, (meta['sha256'], digest)
+          assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
+          assert meta['version'] == '0.1.20', meta['version']
+          assert 'liuqin 0.1.20 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          art = Path('cm-artifacts')
+          (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
+          shutil.copy2(img, art / 'installer.img')
+          shutil.copy2('installer.json', art / 'installer.json')
+          check = dict(title='liuqin 0.1.20 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+                       sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
+                       changes=meta.get('changes'), ok=True)
+          (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
+          print(json.dumps(check, indent=2, ensure_ascii=False))
+          PY
+          cp ci/charge-test/README.md docs/0.1.20-HANDOFF.md "$ART/provenance/"
+          cp installer.json "$ART/verification/installer.json"
+          ls -lh installer.img installer.json "$ART/installer.img.sha256"
+      - name: Summarize final delivery files
+        script: |
+          set -euo pipefail
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          {
+            echo "# liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo
+            echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 (521019d6c244082653b61a24c4ecaab3224fbc78)"
+            echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
+            echo "- installer.img sha256: $(awk '{print $1}' "$ART/installer.img.sha256")"
+            echo "- installer.img bytes: $(stat -f %z "$ART/installer.img")"
+            echo "- installer.json:"
+            cat "$ART/installer.json"
+            echo
+            echo "- verification:"
+            cat "$ART/macos-stage/verification/verification.json"
+            cat "$ART/verification/installer-contents.json"
+          } > "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+      - name: Prepare GitHub draft if enabled
+        script: |
+          python3 ci/charge-test/ota.py draft
+    artifacts:
+      - cm-artifacts/installer.img
+      - cm-artifacts/installer.json
+      - cm-artifacts/installer.img.sha256
+      - cm-artifacts/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md
+      - cm-artifacts/logs/*
+      - cm-artifacts/verification/*
+      - cm-artifacts/provenance/*
+      - cm-artifacts/macos-stage/logs/*
+      - cm-artifacts/macos-stage/test-results/*
+      - cm-artifacts/macos-stage/provenance/*
+      - cm-artifacts/macos-stage/verification/*
+
