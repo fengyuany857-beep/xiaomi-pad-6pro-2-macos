@@ -4,7 +4,7 @@
 
 ## 当前主机
 
-当前可复现的主机环境是 Windows 10 Enterprise LTSC 19044，仓库内提供便携 Git、LLVM 18.1.8、WinLibs GCC 13.2 和 Python 3.13。运行：
+当前可复现的主机环境是 Windows 10 Enterprise LTSC 19044，工作区配套提供便携 Git、LLVM 18.1.8、WinLibs GCC 13.2 和 Python 3.13。运行：
 
 ```powershell
 python scripts/check-dev-environment.py
@@ -14,7 +14,7 @@ python scripts/check-dev-environment.py
 
 ## macOS 构建环境
 
-`.github/workflows/liuqin-120hz-probe.yml` 使用 GitHub Actions 的 `macos-14` runner，安装 Python 3.13，执行 `swift build`，生成并校验 `.app`、临时签名和 zip artifact。该 workflow 只验证源码、Swift 包和应用包可以构建，不能证明平板上的 120 Hz 稳定性。
+`.github/workflows/liuqin-120hz-probe.yml` 使用 GitHub Actions 的 `macos-26` runner，安装 Python 3.13，执行 `swift build`，生成并校验 `.app`、临时签名和 zip artifact。该 workflow 只验证源码、Swift 包和应用包可以构建，不能证明平板上的 120 Hz 稳定性。
 
 在 GitHub 页面手动运行 workflow，或在已登录的 GitHub CLI 中运行：
 
