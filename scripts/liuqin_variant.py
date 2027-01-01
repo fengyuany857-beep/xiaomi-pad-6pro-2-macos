@@ -4,6 +4,9 @@
 The repository's default board.toml is the 12 GB + 256 GB CSOT tablet. The
 8 GB + 128 GB Tianma tablet differs in its memory map, userdata geometry,
 kernel touch-fw argument and payload ADT window; `LIUQIN_RAM_GB=8` selects it.
+`LIUQIN_GPU_PRIME=0` or `1` is an opt-in board argument gate used to evaluate
+the same-model AdrenoMetal shader-priming change without rewriting the tracked
+board. An unset value preserves the target's historical default.
 `--prepare DIR` writes a device-tree overlay (symlinks plus the variant board
 and MemoryMapLib.c) that can be passed to `unixnu -D` without changing the
 tracked default configuration. In an installer.img only the memory comes from
@@ -31,6 +34,16 @@ def ram(ram=None):
     return value
 
 
+def gpu_prime(value=None):
+    """Return an explicit GPU shader-priming setting, or None for baseline."""
+    value = str(value if value is not None else os.environ.get('LIUQIN_GPU_PRIME', '')).strip().lower()
+    if value in ('', 'auto', 'default'):
+        return None
+    if value not in ('0', '1'):
+        raise SystemExit(f"liuqin variant: LIUQIN_GPU_PRIME must be 0, 1, auto or unset, got {value!r}")
+    return value
+
+
 def _merge(destination, source):
     for key, value in source.items():
         if isinstance(value, dict) and isinstance(destination.get(key), dict):
@@ -43,18 +56,24 @@ def board_for(repo=REPO, ram_gb=None):
     """Return board.toml with the selected variant's values merged in."""
     ram_gb = ram(ram_gb)
     board = tomllib.loads((Path(repo) / 'board.toml').read_text())
-    if ram_gb == '12':
-        return board
-    override = tomllib.loads((Path(repo) / VARIANTS[ram_gb]).read_text())
-    variant = override.pop('variant', {})
-    _merge(board, override)
-    if 'touch_fw' in variant:
-        wanted = f"touch-fw={int(variant['touch_fw'])}"
-        arguments = board.get('payload', {}).get('kernel_args', [])
-        replaced = [wanted if item.startswith('touch-fw=') else item for item in arguments]
-        if replaced == arguments and wanted not in arguments:
-            raise SystemExit('liuqin variant: board.toml has no touch-fw= argument to replace')
-        board['payload']['kernel_args'] = replaced
+    if ram_gb != '12':
+        override = tomllib.loads((Path(repo) / VARIANTS[ram_gb]).read_text())
+        variant = override.pop('variant', {})
+        _merge(board, override)
+        if 'touch_fw' in variant:
+            wanted = f"touch-fw={int(variant['touch_fw'])}"
+            arguments = board.get('payload', {}).get('kernel_args', [])
+            replaced = [wanted if item.startswith('touch-fw=') else item for item in arguments]
+            if replaced == arguments and wanted not in arguments:
+                raise SystemExit('liuqin variant: board.toml has no touch-fw= argument to replace')
+            board['payload']['kernel_args'] = replaced
+    prime = gpu_prime()
+    if prime is not None:
+        arguments = board.setdefault('payload', {}).setdefault('kernel_args', [])
+        wanted = f'gpu-prime={prime}'
+        board['payload']['kernel_args'] = [wanted if item.startswith('gpu-prime=') else item for item in arguments]
+        if wanted not in board['payload']['kernel_args']:
+            board['payload']['kernel_args'].append(wanted)
     return board
 
 
@@ -135,7 +154,7 @@ def prepare(repo, ram_gb, destination):
     """Create a device overlay for the selected variant and return its path."""
     repo = Path(repo).resolve()
     ram_gb = ram(ram_gb)
-    if ram_gb == '12':
+    if ram_gb == '12' and gpu_prime() is None:
         return repo
     destination = Path(destination).resolve()
     if destination.exists():

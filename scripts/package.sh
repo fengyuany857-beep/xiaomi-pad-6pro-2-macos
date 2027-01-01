@@ -151,8 +151,8 @@ export UNIXNU_UNIQUE_CHIP_ID="${UNIXNU_UNIQUE_CHIP_ID:-00000001}"
 export LIUQIN_RAM_GB="${RAM_LABEL%gb}"
 export UNIXNU_ROOT="$ROOT"
 BUILD_DEVICE="$DEVICE"
-if [ "$LIUQIN_RAM_GB" = 8 ]; then
-  BUILD_DEVICE=$(python3 "$DEVICE/scripts/liuqin_variant.py" --ram 8 --prepare "$DEVICE/build/liuqin-device-8gb")
+if [ "$LIUQIN_RAM_GB" = 8 ] || [ -n "${LIUQIN_GPU_PRIME:-}" ]; then
+  BUILD_DEVICE=$(python3 "$DEVICE/scripts/liuqin_variant.py" --ram "$LIUQIN_RAM_GB" --prepare "$DEVICE/build/liuqin-device-${LIUQIN_RAM_GB}gb")
 fi
 export UNIXNU_DEVICE="$BUILD_DEVICE"
 # Apple's original kernel cache for the prelink step: the copy that the release step extracts from the IPSW.
