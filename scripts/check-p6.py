@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Host regressions for 0.1.16 (P6): tuning flags, pass bucket/timing accounting,
-Mesa patch series integrity, composition log parsing, and 0.1.16 version consistency."""
+"""Host regressions for 0.1.19 (P6): tuning flags, pass bucket/timing accounting,
+Mesa patch series integrity, composition log parsing, and 0.1.19 version consistency."""
 from pathlib import Path
 import os
 import subprocess
@@ -71,14 +71,14 @@ with tempfile.TemporaryDirectory() as directory:
                     '-x', 'c++', '-', '-o', binary], input=probe, text=True, check=True)
     subprocess.run([binary], check=True)
 
-# 2. Verify active 0.1.16 version consistency across build/OTA/verify scripts
-assert "VERSION = '0.1.16'" in (root / 'ci/charge-test/ota.py').read_text()
-assert "BRANCH = 'p8/liuqin-' + VERSION" in (root / 'ci/charge-test/ota.py').read_text()
-assert "VERSION = '0.1.16'" in (root / 'ci/charge-test/verify-macos-build.py').read_text()
-assert 'pack/0.1.16/pack.json' in (root / 'ci/charge-test/fetch-pack-artifact.py').read_text()
+# 2. Verify active 0.1.19 version consistency across build/OTA/verify scripts
+assert "VERSION = '0.1.19'" in (root / 'ci/charge-test/ota.py').read_text()
+assert "BRANCH = 'p9/liuqin-' + VERSION" in (root / 'ci/charge-test/ota.py').read_text()
+assert "VERSION = '0.1.19'" in (root / 'ci/charge-test/verify-macos-build.py').read_text()
+assert 'pack/0.1.19/pack.json' in (root / 'ci/charge-test/fetch-pack-artifact.py').read_text()
 cm = (root / 'codemagic.yaml').read_text()
-assert "pattern: 'p8/liuqin-0.1.16'" in cm
-assert 'pack/0.1.16' in cm
+assert "pattern: 'p9/liuqin-0.1.19'" in cm
+assert 'pack/0.1.19' in cm
 assert "b'liuqin-buckets n=120'" in cm
 assert "b'liuqin-pass task_us='" in cm
 assert "b'org.unixnu.liuqin.metal'" in cm
@@ -209,4 +209,4 @@ with tempfile.TemporaryDirectory() as tmp:
     mixed = subprocess.run([*command, '0'], capture_output=True, text=True)
     assert mixed.returncode and 'Mixed P6' in mixed.stderr
 
-print('P6 tuning flags, pass buckets, sampled pass timing, Mesa patches and 0.1.16 config: PASS')
+print('P6 tuning flags, pass buckets, sampled pass timing, Mesa patches and 0.1.19 config: PASS')
