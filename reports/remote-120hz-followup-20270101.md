@@ -50,3 +50,20 @@
 ## 本轮代码推进
 
 为了让下一次实机 A/B 具备可审计的命中率，`Recording` 现在额外累计 `empty_bin_candidates` 和 `empty_bin_enabled`，并把两项写入 `liuqin-compose`。bit 3 关闭时只增加计数，不改变渲染路径。离线 `check-p8.py`、`check-p6.py` 和既有采样解析均已通过。
+
+## 再审计，2027-01-01 16:14
+
+对同一份原始日志再次按 120 帧分组后，显示交接共 10 组、1200 帧。有效帧的平均墙钟耗时约 10.315 ms，其中 `prepare` 约 41.5 µs、提交调用约 51.0 µs、提交到 GPU 开始约 8.268 ms、转屏复制约 1.761 ms。约 50.08% 的帧超过 8.333 ms，`turn_late=0`。这把当前长尾进一步定位到提交后排队和合成工作量，CPU 侧提交调用与转屏复制都不是主因。
+
+同一段日志的合成聚合共 9 组，平均合成耗时约 8.929 ms，超预算比例约 38.43%。总 pass 数 29579，其中 `surf_lin` 7166 个、`priv` 22413 个。采样到的 pass GPU 时间中，`surf_lin` 约 5.944 ms/任务，`priv` 约 1.529 ms/任务。原镜像没有输出空 bin 计数，因此不能把 bit 3 的潜在收益写成已发生的收益。
+
+### 上游边界审计
+
+OnePlus Pad 2 Pro 参考分支的显示交接由另一套 Native GOP 交换协议管理，它可以在独立复制线程里安排交换，并依据该协议处理 surface 归还。当前 Liuqin 的 `GpuMethodFrameWait` 注释和实现都规定 NativeGOPPresenter 一次只交接一个 swap，`GpuBoFrame` 的源 surface 保持到对应 `FrameDone`。因此把上游的异步双帧实现直接移植到 `userland/metal/backend/screen.cc` 会越过当前 ABI 的生命周期约束，暂不采用。
+
+### 下一轮只做两项真机单变量
+
+1. `kern.unixnu_ws_priority=1`，确认 `kern.unixnu_ws_bypasses` 是否增长，并比较 `submit_to_start_us` 与晚帧比例。
+2. `LIUQIN_METAL_FLAGS=8`，比较 `empty_bin_candidates`、`empty_bin_enabled`、`liuqin-pass` 的 `cond` 以及合成均值。若命中计数为零，停止扩大条件；若有命中但收益小于基线漂移，则保持关闭。
+
+平板当前 Tailscale 节点离线，以上两项尚未取得新的真机 A/B 数据。源码和主机回归检查已经通过，不能据此宣称帧率或跟手性已经改善。
