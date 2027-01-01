@@ -39,7 +39,7 @@ def chain(commit):
             {'x-auth-token': os.environ['CM_API_TOKEN']},
             {'workflow_id': OTA_WORKFLOW_ID, 'branch': BRANCH,
              'environment': {'variables': variables}})
-    print('Queued charge-test-package for pack', parent, commit)
+    print('Queued', OTA_WORKFLOW_ID, 'for pack', parent, commit)
 
 
 def verified_files(folder, commit):

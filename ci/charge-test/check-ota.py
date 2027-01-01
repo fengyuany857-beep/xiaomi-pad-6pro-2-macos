@@ -27,7 +27,7 @@ def fake(url, headers, data=None):
     calls.append(url)
     if url.startswith('https://codemagic.io/'):
         assert data['environment']['variables'] == {'PACK_BUILD_ID': 'b'*24, 'OTA_PARENT_COMMIT': commit}
-        assert data['workflow_id'] == 'charge-test-package' and data['branch'] == ota.BRANCH
+        assert data['workflow_id'] == ota.OTA_WORKFLOW_ID and data['branch'] == ota.BRANCH
         return {}
     if '?per_page=' in url:
         return [release] if release['assets'] else []

@@ -592,7 +592,7 @@ workflows:
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
-        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CODEMAGIC_APP_ID: 6b36b5c2a280eb56623c9c58
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
         CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
@@ -888,7 +888,7 @@ workflows:
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
-        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CODEMAGIC_APP_ID: 6b36b5c2a280eb56623c9c58
         CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
         LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
         LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
@@ -999,7 +999,7 @@ workflows:
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
-        CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
+        CODEMAGIC_APP_ID: 6b36b5c2a280eb56623c9c58
         CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
         LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
         LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
