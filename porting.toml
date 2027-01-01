@@ -199,7 +199,7 @@ evidence = [{ kind = "host", reference = "scripts/check-keyboard.py", command = 
 id = "gpu"
 status = "implemented"
 components = ["Adreno740", "AdrenoMetal", "AirNir", "AdrenoFirmware", "AdrenoPM4", "ArmSmmu4K"]
-paths = ["drivers/LiuqinAdreno/**", "drivers/LiuqinGpu/**", "userland/metal/**", "scripts/build-turnip-metal.py", "scripts/check-metal-driver.py", "scripts/build-liuqin-adreno-kits.py", "scripts/iosurface-26C5035r.json", "scripts/check-gpu-levels.py", "scripts/check-gpu-core.py", "scripts/fetch-liuqin-adreno-firmware.py", "scripts/build-liuqin-gop-display-27.py", "board.toml"]
+paths = ["drivers/LiuqinAdreno/**", "drivers/LiuqinGpu/**", "userland/metal/**", "reports/raw/**", "scripts/build-turnip-metal.py", "scripts/check-metal-driver.py", "scripts/build-liuqin-adreno-kits.py", "scripts/iosurface-26C5035r.json", "scripts/check-gpu-levels.py", "scripts/check-gpu-core.py", "scripts/fetch-liuqin-adreno-firmware.py", "scripts/build-liuqin-gop-display-27.py", "board.toml"]
 inputs = ["Adreno 730 firmware fetched into the local cache by fetch-liuqin-adreno-firmware.py; metal2vulkan/Turnip backend."]
 configuration = ["gpu_backend = m2v because official NativeMetal supports Adreno 740/750, not liuqin's Adreno 730.", "kernel_args enable gpu-power=9, gpu-metal=1, gpu-dcvs=1, fb-gpu=1 and gpu-addon=1."]
 procedure = ["Build the Adreno kits and accelerator archives through the kernel step.", "Start with usb=4: the kernel log then has the driver's own lines (LIUQIN ADRENO), the coherence result, and every step and failure text the Metal plugin reports (LIUQIN METAL, LiuqinMetalLog.cpp)."]
