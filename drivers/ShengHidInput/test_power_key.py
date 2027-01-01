@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 """Host test for the dedicated Consumer Control power/volume HID service descriptor and properties."""
+import os
 import pathlib
 import re
 import subprocess
@@ -132,7 +133,7 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = pathlib.Path(tmp) / "test_power_key"
     cpp.write_text(harness)
     subprocess.run(
-        ["clang++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+        [os.environ.get("CXX", "clang++"), "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
          "-fsanitize=address,undefined", str(cpp), "-o", str(exe)],
         check=True,
     )
