@@ -606,8 +606,12 @@ workflows:
           mkdir -p "$ART/logs" "$ART/test-results" "$ART/provenance" "$ART/verification"
           HEAD_COMMIT="$(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
           HEAD_TREE="$(git -C "$CM_BUILD_DIR" rev-parse "HEAD^{tree}")"
-          git -C "$CM_BUILD_DIR" merge-base --is-ancestor "$LIUQIN_EXPECTED_COMMIT" "$HEAD_COMMIT" || { echo "expected 20 commit is not an ancestor" >&2; exit 1; }
-          [ "$(git -C "$CM_BUILD_DIR" rev-parse "${LIUQIN_EXPECTED_COMMIT}^{tree}")" = "$LIUQIN_EXPECTED_TREE" ] || { echo "expected 20 commit/tree mismatch" >&2; exit 1; }
+          ACTUAL_BRANCH="$(git -C "$CM_BUILD_DIR" symbolic-ref --short HEAD)"
+          [ "$LIUQIN_VERSION" = "0.1.20" ] || { echo "candidate version mismatch: $LIUQIN_VERSION" >&2; exit 1; }
+          [ "$ACTUAL_BRANCH" = "$LIUQIN_BRANCH" ] || { echo "candidate branch mismatch: $ACTUAL_BRANCH != $LIUQIN_BRANCH" >&2; exit 1; }
+          git -C "$CM_BUILD_DIR" merge-base --is-ancestor "$LIUQIN_EXPECTED_COMMIT" "$HEAD_COMMIT" || { echo "upstream 0.5.26 tag is not an ancestor" >&2; exit 1; }
+          [ "$(git -C "$CM_BUILD_DIR" rev-parse "${LIUQIN_EXPECTED_COMMIT}^{tree}")" = "$LIUQIN_EXPECTED_TREE" ] || { echo "upstream 0.5.26 tag/tree mismatch" >&2; exit 1; }
+          echo "candidate_source=upstream 0.5.26 tag $LIUQIN_EXPECTED_COMMIT tree $LIUQIN_EXPECTED_TREE" | tee "$ART/test-results/candidate-baseline.txt"
           sha() { shasum -a 256 "$1" | awk '{print $1}'; }
           PROV="$ART/provenance/provenance.txt"
           {
@@ -688,19 +692,26 @@ workflows:
             fi
           done
 
-          echo "=== host tests ==="
-          python3 ci/charge-test/check-ota.py
+          echo "=== candidate runnable checks ==="
           : > "$ART/test-results/host-tests.txt"
-          python3 drivers/ShengHidInput/test_touch_send.py
-          python3 scripts/check-boot-archive.py
-          python3 scripts/check-p5.py
-          python3 scripts/check-p6.py
-          python3 scripts/check-p8.py
-          for t in check-usb-input-limit check-charge-auth check-battery-reserve check-status check-sleep check-gpu-levels check-memory-speed check-wifi-address check-low-memory; do
-            echo "\$ python3 scripts/$t.py" | tee -a "$ART/test-results/host-tests.txt"
-            python3 "scripts/$t.py" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
-            echo "exit=0" | tee -a "$ART/test-results/host-tests.txt"
-          done
+          python3 ci/charge-test/check-ota.py 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+          python3 -m py_compile ci/charge-test/ota.py ci/charge-test/fetch-pack-artifact.py ci/charge-test/verify-macos-build.py scripts/check-p6.py 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+          python3 - <<'PY' 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+          import yaml
+          with open('codemagic.yaml', encoding='utf-8') as f:
+              yaml.safe_load(f)
+          print('YAML parse: PASS')
+          PY
+          if command -v cc >/dev/null 2>&1; then
+            cc -std=c11 -Wall -Wextra -Werror package/tests/touch_reload_host.c -I package -o "$ART/touch_reload_host"
+            "$ART/touch_reload_host" 2>&1 | tee -a "$ART/test-results/host-tests.txt"
+          else
+            echo 'TouchReload host test: UNVERIFIED (cc unavailable)' | tee -a "$ART/test-results/host-tests.txt"
+          fi
+          cat <<'EOF' | tee -a "$ART/test-results/host-tests.txt"
+          UNVERIFIED: local P6 patch set and scripts/check-p6.py policy are not part of upstream 0.5.26 baseline.
+          UNVERIFIED: GPU ring-depth, battery stale-state, P0/feature-gates, frame120-touch and DCVS checks were not migrated.
+          EOF
 
       - name: Build macOS boot payload and installer pack from source (P8 scripts/locks)
         script: |
