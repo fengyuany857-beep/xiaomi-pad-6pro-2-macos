@@ -51,3 +51,4 @@ local.toml
 tools/Liuqin120HzProbe/.build/
 tools/Liuqin120HzProbe/Liuqin120HzProbe-*/
 tools/Liuqin120HzProbe/*.zip
+tools/Liuqin120HzProbe/dist/

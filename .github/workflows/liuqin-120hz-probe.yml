@@ -1,0 +1,46 @@
+name: Liuqin 120Hz Probe macOS build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/liuqin-120hz-probe.yml"
+      - "tools/Liuqin120HzProbe/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcode-select -p
+          swift --version
+
+      - name: Build and package app
+        working-directory: tools/Liuqin120HzProbe
+        run: |
+          sh build.sh
+          sh make-app.sh
+
+      - name: Validate bundle
+        working-directory: tools/Liuqin120HzProbe
+        run: |
+          /usr/bin/plutil -lint dist/Liuqin120HzProbe.app/Contents/Info.plist
+          /usr/bin/codesign --verify --deep --strict --verbose=2 dist/Liuqin120HzProbe.app
+          test -x dist/Liuqin120HzProbe.app/Contents/MacOS/Liuqin120HzProbe
+          test -s dist/Liuqin120HzProbe-macos-*.zip
+
+      - name: Upload downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Liuqin120HzProbe-macos
+          path: tools/Liuqin120HzProbe/dist/Liuqin120HzProbe-macos-*.zip
+          if-no-files-found: error
+          retention-days: 14

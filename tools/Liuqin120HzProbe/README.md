@@ -12,7 +12,15 @@ chmod +x build.sh collect.command
 ./build.sh
 ```
 
-之后也可以双击 `collect.command`，或在终端运行 `./collect.command`。
+要生成可双击的应用包并启动它，可以运行：
+
+```sh
+chmod +x make-app.sh
+./make-app.sh
+open dist/Liuqin120HzProbe.app
+```
+
+之后也可以双击 `dist/Liuqin120HzProbe.app`，或双击 `collect.command` 自动构建并启动。应用窗口会显示进度，完成后自动打开 Finder 结果目录。
 
 ## 运行
 
@@ -32,4 +40,6 @@ chmod +x build.sh collect.command
 
 ## 输出说明
 
-`samples.csv` 是逐样本记录。`kern.unixnu_disp_diag` 和 `kern.unixnu_touch_diag` 是内核代理指标，无法单独证明光学端到端延迟。`manifest.json` 用于确认回传包完整性。`README.txt` 记录了采样范围和隐私检查步骤。
+`samples.csv` 是逐样本记录，包含 `monotonic_ns`，可与内核日志中的 `mach_absolute_time` 派生时间线做区间对齐。`kern.unixnu_disp_diag` 和 `kern.unixnu_touch_diag` 是内核代理指标，无法单独证明光学端到端延迟。`manifest.json` 用于确认回传包完整性。`README.txt` 记录了采样范围和隐私检查步骤。
+
+`.app` 使用临时 ad-hoc 签名，便于本机运行，不代表 Apple 公证。首次打开若被 Gatekeeper 拦截，请在系统设置中允许该应用，或从终端执行 `open dist/Liuqin120HzProbe.app`。

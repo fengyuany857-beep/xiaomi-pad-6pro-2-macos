@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import AppKit
 
 struct Options {
     var duration: Int = 30
@@ -9,8 +10,8 @@ struct Options {
     var keepLogs = false
     var noZip = false
 
-    init() throws {
-        var args = Array(CommandLine.arguments.dropFirst())
+    init(arguments: [String] = Array(CommandLine.arguments.dropFirst())) throws {
+        var args = arguments
         while !args.isEmpty {
             let item = args.removeFirst()
             switch item {
@@ -81,6 +82,11 @@ struct CommandResult {
 final class Probe {
     private let options: Options
     private let fm = FileManager.default
+    private let timebase: mach_timebase_info_data_t = {
+        var value = mach_timebase_info_data_t()
+        mach_timebase_info(&value)
+        return value
+    }()
     private let sysctlNames = [
         "kern.unixnu_disp_diag",
         "kern.unixnu_touch_diag",
@@ -105,9 +111,9 @@ final class Probe {
         self.options = options
     }
 
-    func run() throws {
+    func run(progress: @escaping (String) -> Void = { print($0) }) throws -> URL {
         let root = try makeOutputDirectory()
-        print("输出目录：\(root.path)")
+        progress("输出目录：\(root.path)")
         try writeText("README.txt", to: root, content: instructions())
         try writeJSON("run.json", to: root, object: [
             "tool": "Liuqin120HzProbe",
@@ -118,16 +124,19 @@ final class Probe {
             "redaction": options.keepLogs ? "command output except log show" : "all collected text",
         ])
 
+        progress("正在采集系统和显示信息")
         try collectStatic(to: root)
+        progress("正在动态采样触控和显示诊断")
         try collectSamples(to: root)
         try writeManifest(to: root)
 
         if !options.noZip {
             let zip = root.deletingLastPathComponent().appendingPathComponent(root.lastPathComponent + ".zip")
             try zipDirectory(root, to: zip)
-            print("回传文件：\(zip.path)")
+            progress("回传文件：\(zip.path)")
         }
-        print("采集完成。请先打开 README.txt，再回传 zip 文件。")
+        progress("采集完成。请先打开 README.txt，再回传 zip 文件。")
+        return root
     }
 
     private func makeOutputDirectory() throws -> URL {
@@ -170,7 +179,7 @@ final class Probe {
         fm.createFile(atPath: csvURL.path, contents: nil)
         let handle = try FileHandle(forWritingTo: csvURL)
         defer { try? handle.close() }
-        let header = "epoch_ms,elapsed_ms,disp_diag,touch_diag,charger_diag,power_mode,ws_priority,ws_bypasses,pmset_batt\n"
+        let header = "epoch_ms,monotonic_ns,elapsed_ms,disp_diag,touch_diag,charger_diag,power_mode,ws_priority,ws_bypasses,pmset_batt\n"
         handle.write(Data(header.utf8))
 
         let start = Date()
@@ -185,12 +194,14 @@ final class Probe {
         ]
         while Date() < deadline {
             let now = Date()
+            let monotonic = monotonicNanoseconds()
             let values = sampleNames.reduce(into: [String: String]()) { result, name in
                 result[name] = readSysctl(name)
             }
             let batt = (try? run(["/usr/bin/pmset", "-g", "batt"]).output) ?? "<unavailable>"
             let row = [
                 String(Int64(now.timeIntervalSince1970 * 1000)),
+                String(monotonic),
                 String(Int64(now.timeIntervalSince(start) * 1000)),
                 csv(values["kern.unixnu_disp_diag"]),
                 csv(values["kern.unixnu_touch_diag"]),
@@ -203,6 +214,11 @@ final class Probe {
             handle.write(Data(row.utf8))
             Thread.sleep(forTimeInterval: TimeInterval(options.interval) / 1000)
         }
+    }
+
+    private func monotonicNanoseconds() -> UInt64 {
+        let ticks = mach_absolute_time()
+        return UInt64(Double(ticks) * Double(timebase.numer) / Double(timebase.denom))
     }
 
     private func readSysctl(_ name: String) -> String {
@@ -313,9 +329,62 @@ final class Probe {
     }
 }
 
-do {
-    try Probe(options: Options()).run()
-} catch {
-    FileHandle.standardError.write(Data("\(error)\n".utf8))
-    exit(2)
+final class ProbeAppDelegate: NSObject, NSApplicationDelegate {
+    private var window: NSWindow!
+    private var status: NSTextField!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let frame = NSRect(x: 0, y: 0, width: 560, height: 180)
+        window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Liuqin 120 Hz 采集"
+        window.center()
+
+        status = NSTextField(labelWithString: "准备开始只读采集…")
+        status.frame = NSRect(x: 28, y: 72, width: 504, height: 54)
+        status.lineBreakMode = .byWordWrapping
+        status.maximumNumberOfLines = 3
+        window.contentView?.addSubview(status)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                var options = try Options(arguments: [])
+                let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+                options.output = documents?.appendingPathComponent("Liuqin120HzProbe", isDirectory: true)
+                let root = try Probe(options: options).run { message in
+                    DispatchQueue.main.async {
+                        self?.status.stringValue = message
+                    }
+                }
+                DispatchQueue.main.async {
+                    self?.status.stringValue = "采集完成，Finder 将打开结果目录。\n\(root.path)"
+                    NSWorkspace.shared.activateFileViewerSelecting([root])
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    let alert = NSAlert(error: error)
+                    alert.alertStyle = .critical
+                    alert.messageText = "采集失败"
+                    alert.runModal()
+                    self?.status.stringValue = "采集失败：\(error)"
+                }
+            }
+        }
+    }
+}
+
+if Bundle.main.bundleURL.pathExtension.lowercased() == "app" {
+    let application = NSApplication.shared
+    let delegate = ProbeAppDelegate()
+    application.delegate = delegate
+    application.run()
+} else {
+    do {
+        try Probe(options: Options()).run()
+    } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(2)
+    }
 }
