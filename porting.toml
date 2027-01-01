@@ -305,7 +305,7 @@ evidence = [{ kind = "device", reference = "https://github.com/fangjiejiee/xiaom
   { kind = "source", reference = "scripts/check-liuqin.py", result = "The 8 GB preflight rejects a missing or allocatable DarwinFlush fault page. The 12 GB checks are unchanged." },
   { kind = "source", reference = "scripts/package.sh", result = "liuqin packaging wrapper with standard Format 2 flow and m2v/8 GB constraints." },
   { kind = "source", reference = ".github/workflows/macos-lab.yml", result = "macOS lab build workflow that uploads only reports, never images." },
-  { kind = "source", reference = ".github/workflows/liuqin-120hz-probe.yml", result = "The macOS probe workflow builds and validates a source-only Liuqin120HzProbe.app and uploads its zip as a short-retention artifact. It does not upload images or collected device data." },
+  { kind = "source", reference = ".github/workflows/liuqin-120hz-probe.yml", result = "The macOS probe workflow uses the repository's macos-26 runner, builds and validates a source-only Liuqin120HzProbe.app, and uploads its zip as a short-retention artifact. It does not upload images or collected device data." },
 ]
 
 [[area]]
