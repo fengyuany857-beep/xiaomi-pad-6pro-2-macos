@@ -11,8 +11,11 @@ import ota
 
 root = Path(__file__).resolve().parents[2]
 setup = runpy.run_path(str(root / 'scripts/check-installer.py'))['setup']
-assert setup.RELEASE == ota.API + '/releases/latest'
-assert setup.LATEST == 'https://github.com/' + ota.REPO + '/releases/latest/download/'
+# The installer remains sourced from upstream 0.5.26, while OTA test helpers
+# target this fork. Keep those release authorities explicit and independent.
+assert setup.RELEASE == 'https://api.github.com/repos/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest'
+assert setup.LATEST == 'https://github.com/fangjiejiee/xiaomi-pad-6pro-2-macos/releases/latest/download/'
+assert ota.API == 'https://api.github.com/repos/fengyuany857-beep/xiaomi-pad-6pro-2-macos'
 assert f'github: "{ota.REPO}"' in (root / 'status/profile.json5').read_text()
 assert setup.number_of(ota.VERSION) > setup.number_of('0.1.12')
 commit = 'a' * 40
