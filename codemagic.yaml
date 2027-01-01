@@ -577,9 +577,9 @@ workflows:
       - cm-artifacts/macos-stage/provenance/*
       - cm-artifacts/macos-stage/verification/*
 
-# Manual-dispatch-only 0.1.20 preparation workflows. 19 workflows above remain unchanged.
+# Manual-dispatch-only 0.2.0 preparation workflows. 19 workflows above remain unchanged.
   charge-test-macos-20:
-    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - macOS 负载与 pack
+    name: liuqin 0.2.0 电量同步与 120Hz 候选版 - macOS 负载与 pack
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -587,15 +587,15 @@ workflows:
         - charge-test
       xcode: 26.6
       vars:
-        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_VERSION: "0.2.0"
         LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
-        LIUQIN_PACK_DIR: "pack/0.1.20"
+        LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
         CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
-        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
         LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
         LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
     scripts:
@@ -607,7 +607,7 @@ workflows:
           HEAD_COMMIT="$(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
           HEAD_TREE="$(git -C "$CM_BUILD_DIR" rev-parse "HEAD^{tree}")"
           ACTUAL_BRANCH="$(git -C "$CM_BUILD_DIR" symbolic-ref --short HEAD)"
-          [ "$LIUQIN_VERSION" = "0.1.20" ] || { echo "candidate version mismatch: $LIUQIN_VERSION" >&2; exit 1; }
+          [ "$LIUQIN_VERSION" = "0.2.0" ] || { echo "candidate version mismatch: $LIUQIN_VERSION" >&2; exit 1; }
           [ "$ACTUAL_BRANCH" = "$LIUQIN_BRANCH" ] || { echo "candidate branch mismatch: $ACTUAL_BRANCH != $LIUQIN_BRANCH" >&2; exit 1; }
           git -C "$CM_BUILD_DIR" merge-base --is-ancestor "$LIUQIN_EXPECTED_COMMIT" "$HEAD_COMMIT" || { echo "upstream 0.5.26 tag is not an ancestor" >&2; exit 1; }
           [ "$(git -C "$CM_BUILD_DIR" rev-parse "${LIUQIN_EXPECTED_COMMIT}^{tree}")" = "$LIUQIN_EXPECTED_TREE" ] || { echo "upstream 0.5.26 tag/tree mismatch" >&2; exit 1; }
@@ -615,7 +615,7 @@ workflows:
           sha() { shasum -a 256 "$1" | awk '{print $1}'; }
           PROV="$ART/provenance/provenance.txt"
           {
-            echo "package: liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo "package: liuqin 0.2.0 电量同步与 120Hz 候选版"
             echo "date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "build_id: ${CM_BUILD_ID:-unknown}"
             echo "commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
@@ -623,7 +623,7 @@ workflows:
             echo "upstream_baseline: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 521019d6c244082653b61a24c4ecaab3224fbc78"
             echo "shengbattmgr_c_sha256: $(sha package/ShengBattmgr.c)"
           } | tee "$PROV"
-          cp docs/0.1.20-HANDOFF.md ci/charge-test/README.md "$ART/provenance/"
+          cp docs/0.2.0-HANDOFF.md ci/charge-test/README.md "$ART/provenance/"
 
           echo "=== runner ===" | tee "$ART/logs/runner.txt"
           uname -a | tee -a "$ART/logs/runner.txt"
@@ -818,23 +818,23 @@ workflows:
             python3 scripts/check-liuqin.py
           ) 2>&1 | tee "$LOG/macos-uefi-preflight.log"
           echo "STEP uefi-preflight DONE in $(( $(date +%s) - t0 ))s" | tee -a "$LOG/timings.txt"
-          echo "=== STEP pack 0.1.20 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+          echo "=== STEP pack 0.2.0 START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
           for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
             [ -d "$bt" ] && make -C "$bt" -j1 2>&1 | tee "$LOG/macos-basetools-j1.log" || true
           done
-          if ! bash scripts/build-mac.sh pack 0.1.20 2>&1 | tee "$LOG/macos-pack-0.1.20.log"; then
-            echo "pack 0.1.20 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.1.20.log"
+          if ! bash scripts/build-mac.sh pack 0.2.0 2>&1 | tee "$LOG/macos-pack-0.2.0.log"; then
+            echo "pack 0.2.0 failed on first try; building EDK2 BaseTools with -j1 and retrying once..." | tee -a "$LOG/macos-pack-0.2.0.log"
             for bt in "$MIPAD"/UniXNU/out/feeds/mu_basecore-*/BaseTools/Source/C; do
               if [ -d "$bt" ]; then
                 make -C "$bt/VfrCompile" clean || true
                 make -C "$bt" -j1 2>&1 | tee -a "$LOG/macos-basetools-j1.log"
               fi
             done
-            bash scripts/build-mac.sh pack 0.1.20 2>&1 | tee -a "$LOG/macos-pack-0.1.20.log"
+            bash scripts/build-mac.sh pack 0.2.0 2>&1 | tee -a "$LOG/macos-pack-0.2.0.log"
           fi
           dt=$(( $(date +%s) - t0 ))
-          echo "STEP pack 0.1.20 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
+          echo "STEP pack 0.2.0 DONE in ${dt}s" | tee -a "$LOG/timings.txt"
           echo "ShengBattmgr.c sha256 after build: $(sha package/ShengBattmgr.c)" | tee -a "$LOG/shengbattmgr-before.txt"
           trap - EXIT
 
@@ -858,7 +858,7 @@ workflows:
           [ -n "$ZSTD" ] || { echo "zstd not found" >&2; exit 1; }
           EDK2=$(ls -d "$MIPAD"/UniXNU/out/feeds/mu_basecore-* | head -1)
           echo "edk2 tree: $EDK2"
-          tar -C "$MIPAD" -cf - pack/0.1.20 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
+          tar -C "$MIPAD" -cf - pack/0.2.0 "${EDK2#$MIPAD/}" | "$ZSTD" -T0 -3 -o "$ART/charge-pack.tar.zst"
           shasum -a 256 "$ART/charge-pack.tar.zst" > "$ART/charge-pack.tar.zst.sha256"
           cat "$ART/charge-pack.tar.zst.sha256"
           ls -lh "$ART/charge-pack.tar.zst" "$ART/verification/verification.json"
@@ -876,20 +876,20 @@ workflows:
 
 
   charge-test-linux-20:
-    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - Linux 组装 installer.img
+    name: liuqin 0.2.0 电量同步与 120Hz 候选版 - Linux 组装 installer.img
     instance_type: linux_x2
     max_build_duration: 60
     environment:
       groups:
         - charge-test
       vars:
-        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_VERSION: "0.2.0"
         LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
-        LIUQIN_PACK_DIR: "pack/0.1.20"
+        LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
         CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
-        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
         LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
         LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
     scripts:
@@ -922,10 +922,10 @@ workflows:
           ART="$CM_BUILD_DIR/cm-artifacts"
           cd "$CM_BUILD_DIR"
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.20 and edk2=$EDK2"
+          echo "using pack/0.2.0 and edk2=$EDK2"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.20 --edk2 "$EDK2" \
-            --changes "liuqin 0.1.20 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            --pack pack/0.2.0 --edk2 "$EDK2" \
+            --changes "liuqin 0.2.0 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
             installer.img 2>&1 | tee "$ART/logs/linux-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -937,19 +937,19 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.20', meta['version']
-          assert 'liuqin 0.1.20 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.2.0', meta['version']
+          assert 'liuqin 0.2.0 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin 0.1.20 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin 0.2.0 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
           print(json.dumps(check, indent=2, ensure_ascii=False))
           PY
-          cp ci/charge-test/README.md docs/0.1.20-HANDOFF.md "$ART/provenance/"
+          cp ci/charge-test/README.md docs/0.2.0-HANDOFF.md "$ART/provenance/"
           cp installer.json "$ART/verification/installer.json"
           ls -lh installer.img installer.json "$ART/installer.img.sha256"
       - name: Summarize final delivery files
@@ -957,7 +957,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo "# liuqin 0.2.0 电量同步与 120Hz 候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 (521019d6c244082653b61a24c4ecaab3224fbc78)"
             echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
@@ -969,13 +969,13 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
-          cat "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+          } > "$ART/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md"
     artifacts:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md
+      - cm-artifacts/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
@@ -986,7 +986,7 @@ workflows:
 
 
   charge-test-package-20:
-    name: liuqin 0.1.20 电量同步与 120Hz 候选版 - macOS 交叉组装 installer.img
+    name: liuqin 0.2.0 电量同步与 120Hz 候选版 - macOS 交叉组装 installer.img
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -994,13 +994,13 @@ workflows:
         - charge-test
       xcode: 26.6
       vars:
-        LIUQIN_VERSION: "0.1.20"
+        LIUQIN_VERSION: "0.2.0"
         LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
-        LIUQIN_PACK_DIR: "pack/0.1.20"
+        LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
         CODEMAGIC_APP_ID: 6b33fe2525eb1096d647e72e
-        CHARGE_TEST_TITLE: "liuqin 0.1.20 电量同步与 120Hz 候选版"
+        CHARGE_TEST_TITLE: "liuqin 0.2.0 电量同步与 120Hz 候选版"
         LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"
         LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"
         HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -1058,11 +1058,11 @@ workflows:
           "$LLD" --version
           chmod +x scripts/build-start-stage.sh
           EDK2=$(ls -d UniXNU/out/feeds/mu_basecore-* | head -1)
-          echo "using pack/0.1.20 and edk2=$EDK2"
+          echo "using pack/0.2.0 and edk2=$EDK2"
           export PYTHONPATH="$HOME/pkg-python${PYTHONPATH:+:$PYTHONPATH}"
           python3 scripts/build-installer.py \
-            --pack pack/0.1.20 --edk2 "$EDK2" \
-            --changes "liuqin 0.1.20 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
+            --pack pack/0.2.0 --edk2 "$EDK2" \
+            --changes "liuqin 0.2.0 电量同步与 120Hz 候选版。修复 AppleRawExternalConnected 电量同步并保留 battery-raw-external=0 回退，增加 G/S 模式追踪、条件读写、私有 UBWC 旋转实验及有界调度优先级。三个 GPU 实验默认关闭，保留原生分辨率、透明与快充。" \
             installer.img 2>&1 | tee "$ART/logs/mac-package-build-installer.log"
           python3 ci/charge-test/verify-macos-build.py --installer installer.img \
             --stage-report "$ART/macos-stage/verification/verification.json" --out "$ART/verification"
@@ -1074,19 +1074,19 @@ workflows:
           digest = hashlib.sha256(img.read_bytes()).hexdigest()
           assert meta['sha256'] == digest, (meta['sha256'], digest)
           assert meta['size'] == img.stat().st_size, (meta['size'], img.stat().st_size)
-          assert meta['version'] == '0.1.20', meta['version']
-          assert 'liuqin 0.1.20 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
+          assert meta['version'] == '0.2.0', meta['version']
+          assert 'liuqin 0.2.0 电量同步与 120Hz 候选版' in meta.get('changes', ''), meta.get('changes')
           art = Path('cm-artifacts')
           (art / 'installer.img.sha256').write_text(f'{digest}  installer.img\n')
           shutil.copy2(img, art / 'installer.img')
           shutil.copy2('installer.json', art / 'installer.json')
-          check = dict(title='liuqin 0.1.20 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
+          check = dict(title='liuqin 0.2.0 电量同步与 120Hz 候选版', image='installer.img', size=img.stat().st_size,
                        sha256=digest, json_sha256=meta['sha256'], version=meta['version'],
                        changes=meta.get('changes'), ok=True)
           (art / 'verification' / 'installer-check.json').write_text(json.dumps(check, indent=2, ensure_ascii=False) + '\n')
           print(json.dumps(check, indent=2, ensure_ascii=False))
           PY
-          cp ci/charge-test/README.md docs/0.1.20-HANDOFF.md "$ART/provenance/"
+          cp ci/charge-test/README.md docs/0.2.0-HANDOFF.md "$ART/provenance/"
           cp installer.json "$ART/verification/installer.json"
           ls -lh installer.img installer.json "$ART/installer.img.sha256"
       - name: Summarize final delivery files
@@ -1094,7 +1094,7 @@ workflows:
           set -euo pipefail
           ART="$CM_BUILD_DIR/cm-artifacts"
           {
-            echo "# liuqin 0.1.20 电量同步与 120Hz 候选版"
+            echo "# liuqin 0.2.0 电量同步与 120Hz 候选版"
             echo
             echo "- upstream: fangjiejiee/xiaomi-pad-6pro-2-macos main after 0.5.26 (521019d6c244082653b61a24c4ecaab3224fbc78)"
             echo "- commit: $(git -C "$CM_BUILD_DIR" rev-parse HEAD)"
@@ -1106,8 +1106,8 @@ workflows:
             echo "- verification:"
             cat "$ART/macos-stage/verification/verification.json"
             cat "$ART/verification/installer-contents.json"
-          } > "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
-          cat "$ART/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md"
+          } > "$ART/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md"
+          cat "$ART/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md"
       - name: Prepare GitHub draft if enabled
         script: |
           python3 ci/charge-test/ota.py draft
@@ -1115,7 +1115,7 @@ workflows:
       - cm-artifacts/installer.img
       - cm-artifacts/installer.json
       - cm-artifacts/installer.img.sha256
-      - cm-artifacts/DELIVERY-liuqin 0.1.20 电量同步与 120Hz 候选版.md
+      - cm-artifacts/DELIVERY-liuqin 0.2.0 电量同步与 120Hz 候选版.md
       - cm-artifacts/logs/*
       - cm-artifacts/verification/*
       - cm-artifacts/provenance/*
@@ -1123,4 +1123,3 @@ workflows:
       - cm-artifacts/macos-stage/test-results/*
       - cm-artifacts/macos-stage/provenance/*
       - cm-artifacts/macos-stage/verification/*
-
