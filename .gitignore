@@ -46,3 +46,8 @@ firmware/wcn7850/*.bin
 *.key
 .env
 local.toml
+
+# Local macOS probe builds and collected evidence
+tools/Liuqin120HzProbe/.build/
+tools/Liuqin120HzProbe/Liuqin120HzProbe-*/
+tools/Liuqin120HzProbe/*.zip
