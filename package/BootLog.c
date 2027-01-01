@@ -501,6 +501,7 @@ extern unsigned long cs_native4k_chunks_made __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_queued[2][8] __attribute__((weak_import));
 extern volatile uint32_t native_touch_cost[9] __attribute__((weak_import));
 extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
+extern volatile uint32_t native_touch_hid_latency[4] __attribute__((weak_import));
 extern volatile uint32_t native_adreno_job_time[8] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_long_jobs[8][8] __attribute__((weak_import));
 extern volatile uint64_t native_adreno_slow_jobs[16][8] __attribute__((weak_import));
@@ -1663,6 +1664,12 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     snprintf(row, sizeof row, boot_log_touch_cost_format,
              native_touch_irq_stats[0], native_touch_irq_stats[1], native_touch_irq_stats[2], c[0], c[1], c[2], c[3], c[4], c[5],
              c[6] / 1000, c[7] / 1000, c[8] / 1000);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (&native_touch_hid_latency) {
+    char row[128];
+    snprintf(row, sizeof row, "[touch hid latency] reports=%u last_us=%u max_us=%u over_8333=%u",
+             native_touch_hid_latency[0], native_touch_hid_latency[1], native_touch_hid_latency[2], native_touch_hid_latency[3]);
     at = put(out, at, cap, row, sizeof row);
   }
   // IBs per GPU submission: submissions, IBs, the most in one, and those with more than 16 (a frame used to be split at 16).

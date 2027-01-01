@@ -49,6 +49,12 @@ volatile uint32_t native_touch_diag[8]; // [0]=ver [1]=pid [2]=absX [3]=absY [4]
 volatile uint32_t native_touch_seq;
 volatile uint32_t native_touch_count;
 volatile int native_touch_xs[NVT_SLOTS], native_touch_ys[NVT_SLOTS], native_touch_ids[NVT_SLOTS];
+// Timestamp of the latest coherent contact-set publication, in mach_absolute_time ticks. ShengHidInput
+// uses it to measure producer-to-HID-submit delay without changing the latest-wins input contract.
+volatile uint64_t native_touch_published_ticks;
+// Successful HID submissions attributed to a published contact set: [0] count, [1] last us, [2] max us,
+// [3] submissions over one 120 Hz period (8.333 ms). This is a pipeline metric, not optical latency.
+volatile uint32_t native_touch_hid_latency[4];
 // Finished strokes as published (int-150, for edge gestures that did nothing in int-148/149): a ring of {start ms, duration ms, first x, first y,
 // last x, last y, frames} in published units (0.1 px, y already mirrored), and the extent every published contact reached {min x, max x,
 // min y, max y}. Read by kits/sheng BootLog.c.
@@ -497,6 +503,7 @@ void publish(unsigned count, const nvt_contact *c) {
         ids[i] = c[i].tracking_id; xs[i] = x; ys[i] = y;
     }
     trackStrokes(count < NVT_SLOTS ? count : NVT_SLOTS, ids, xs, ys);
+    __atomic_store_n(&native_touch_published_ticks, touchTicks(), __ATOMIC_RELEASE);
     native_touch_seq = native_touch_seq + 1;
     __asm__ volatile("dmb ish" ::: "memory");
     native_touch_count = count;

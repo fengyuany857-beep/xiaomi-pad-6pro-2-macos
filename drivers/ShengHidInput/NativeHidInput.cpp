@@ -16,11 +16,13 @@
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
+#include <stdint.h>
 #include <pexpert/pexpert.h>
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IONotifier.h>
 #include <libkern/c++/OSData.h>
+#include <mach/mach_time.h>
 #endif
 #if __has_feature(ptrauth_calls)
 #include <ptrauth.h>
@@ -36,11 +38,31 @@ extern "C" {
 volatile uint32_t liuqin_hid_counts[3];  // delivered, stationary repeats coalesced, failed
 extern volatile uint32_t native_touch_seq, native_touch_count, native_touch_hid_reports;
 extern volatile int native_touch_xs[12], native_touch_ys[12], native_touch_ids[12];
+extern volatile uint64_t native_touch_published_ticks __attribute__((weak_import));
+extern volatile uint32_t native_touch_hid_latency[4] __attribute__((weak_import));
 // 1 while the display driver shows a landscape picture on the portrait panel (GopFramebuffer NativeLegacyDisplay.cpp).
 extern volatile uint32_t native_legacy_turned __attribute__((weak_import));
 }
 // Contacts arrive in the panel's axes. Panel pixel (column x, row y) of a turned picture shows picture pixel (y, 1799-x).
 static inline bool pictureTurned(void) {return &native_legacy_turned && native_legacy_turned!=0;}
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+// Measure only the kernel path from a coherent TouchProbe publication to a successful HID submit.
+// The display compositor and physical scanout remain outside this counter.
+static inline void recordTouchHidLatency() {
+    if (!&native_touch_published_ticks || !&native_touch_hid_latency) return;
+    const uint64_t published=__atomic_load_n(&native_touch_published_ticks,__ATOMIC_ACQUIRE);
+    const uint64_t now=mach_absolute_time();
+    if (!published || now<published) return;
+    uint64_t ns=0;
+    absolutetime_to_nanoseconds(now-published,&ns);
+    const uint32_t us=ns/1000u>UINT32_MAX?UINT32_MAX:(uint32_t)(ns/1000u);
+    __atomic_fetch_add(&native_touch_hid_latency[0],1u,__ATOMIC_RELAXED);
+    __atomic_store_n(&native_touch_hid_latency[1],us,__ATOMIC_RELAXED);
+    uint32_t max=__atomic_load_n(&native_touch_hid_latency[2],__ATOMIC_RELAXED);
+    while (us>max && !__atomic_compare_exchange_n(&native_touch_hid_latency[2],&max,us,false,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
+    if (us>8333u) __atomic_fetch_add(&native_touch_hid_latency[3],1u,__ATOMIC_RELAXED);
+}
+#endif
 // Keyboard Application collection ensures the original generic keyboard
 // personality can match. Report 2 carries the Consumer buttons, bit 0 Menu (Home),
 // bit 1 Power, bit 2 Volume Increment, bit 3 Volume Decrement. Report 1 is an
@@ -410,6 +432,9 @@ class NativeHidInput : public IOHIDDevice {
         OSSafeReleaseNULL(buffer);
         if(result==kIOReturnSuccess) {
             liuqin_hid_counts[0]=liuqin_hid_counts[0]+1;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+            recordTouchHidLatency();
+#endif
             self->retryCount=0;
             __atomic_store_n(&self->hasActiveSlots,downCount>0?1u:0u,__ATOMIC_RELEASE);
             self->lastSeq=before;

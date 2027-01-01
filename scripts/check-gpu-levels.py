@@ -48,6 +48,10 @@ static struct run play(unsigned start, uint64_t job_us, uint64_t period_us, unsi
     return r;
 }
 int main(void) {
+    check(lq_gpu_dcvs_poll_ms(120) == 8, "120 Hz polls within one frame");
+    check(lq_gpu_dcvs_poll_ms(144) == 8, "high refresh keeps the fast poll");
+    check(lq_gpu_dcvs_poll_ms(60) == 16, "60 Hz keeps the legacy poll");
+    check(lq_gpu_dcvs_poll_ms(0) == 16, "unknown refresh keeps the legacy poll");
     struct lq_touch_start g = {0};
     check(!lq_touch_boost(&g,0,1,96,160,true), "idle");
     check(lq_touch_boost(&g,1,2,96,160,true), "first report");

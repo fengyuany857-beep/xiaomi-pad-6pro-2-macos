@@ -701,6 +701,10 @@ static void gpu_dcvs_loop(void *, wait_result_t)
     PE_parse_boot_argn("gpu-touch-ms", &start_ms, sizeof(start_ms));
     if (start_ms > 120) start_ms = 120;
     if (start_ms > boost_ms) start_ms = boost_ms;
+    unsigned poll_ms = lq_gpu_dcvs_poll_ms(hz);
+    PE_parse_boot_argn("gpu-dcvs-poll-ms", &poll_ms, sizeof(poll_ms));
+    if (poll_ms < 4) poll_ms = 4;
+    if (poll_ms > 50) poll_ms = 50;
     uint64_t start_abs = 0, quiet_abs = 0;
     nanoseconds_to_absolutetime(uint64_t(start_ms) * 1000000ull, &start_abs);
     nanoseconds_to_absolutetime(160000000ull, &quiet_abs);
@@ -708,7 +712,7 @@ static void gpu_dcvs_loop(void *, wait_result_t)
     bool idle = false;
 
     for (;;) {
-        IOSleep(16);
+        IOSleep(poll_ms);
         const uint64_t busy = gmu_busy_ticks();
         const uint64_t t = mach_absolute_time();
         uint64_t ns = 0;

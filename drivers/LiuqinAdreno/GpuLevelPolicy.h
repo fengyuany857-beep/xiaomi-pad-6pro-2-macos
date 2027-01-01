@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Which frequency level the GPU gets next: pure rules, shared by gpu_dcvs_loop (PongAdrenoPlatform.cpp) and scripts/check-gpu-levels.py.
- * The loop looks every 16 ms, which is shorter than the gap between two frames. Judged by itself, a window that holds one whole
+ * The loop looks every 8 ms at 120 Hz and every 16 ms at lower or unknown refresh rates. Judged by itself, a window that holds one whole
  * frame of the desktop (8 ms at 900 MHz) asks for the top level, although the GPU rests most of the time: on 2026-12-26 it stayed at
  * 900 MHz in 633 of 736 samples while 35 to 57 % busy. As the official port does (gpu-dcvs-span=3 in GpuPowerProbe.cpp), the need is
  * taken over the last three windows, and a step down looks at the highest need of the last sixteen. The aim is two thirds busy, not
@@ -18,6 +18,14 @@ enum {
     LQ_GPU_DOWN = 4,        /* windows in a row that need less before one step down */
     LQ_GPU_INPUT_MHZ = 710, /* at least this while the user touches, types or moves the pointer */
 };
+
+/* A 120 Hz gesture has an 8.333 ms frame budget. Polling once per 8 ms lets the
+ * touch boost reach the GPU loop within one frame while keeping the older 16 ms
+ * cadence for 60 Hz and for an unknown display rate. */
+static inline unsigned lq_gpu_dcvs_poll_ms(unsigned vsync_hz)
+{
+    return vsync_hz >= 120 ? 8u : 16u;
+}
 
 /* One short boost per gesture. Continuing reports move the quiet deadline only. */
 struct lq_touch_start {
