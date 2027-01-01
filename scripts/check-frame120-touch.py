@@ -14,6 +14,7 @@ hid = read("drivers/ShengHidInput/NativeHidInput.cpp")
 boot = read("package/BootLog.c")
 policy = read("drivers/LiuqinAdreno/GpuLevelPolicy.h")
 platform = read("drivers/LiuqinAdreno/PongAdrenoPlatform.cpp")
+probe = read("tools/Liuqin120HzProbe/Sources/Liuqin120HzProbe/main.swift")
 
 assert touch.count("native_touch_published_ticks;") == 1
 assert touch.count("native_touch_hid_latency[4];") == 1
@@ -27,4 +28,6 @@ assert "PE_parse_boot_argn(\"gpu-dcvs-poll-ms\"" in platform
 assert "if (poll_ms < 4) poll_ms = 4;" in platform
 assert "if (poll_ms > 50) poll_ms = 50;" in platform
 assert "IOSleep(poll_ms);" in platform
+assert "monotonic_ns" in probe
+assert "mach_absolute_time()" in probe
 print("PASS: frame120 touch source checks")
