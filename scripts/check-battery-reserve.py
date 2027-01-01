@@ -6,6 +6,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / 'package' / 'ShengBattery.cpp'
+if 'flag("AppleRawExternalConnected", s.external);' not in SOURCE.read_text():
+    raise SystemExit('battery source is missing AppleRawExternalConnected publication')
+print('battery source: AppleRawExternalConnected publication: PASS')
 MAIN = r"""
 #include <stdio.h>
 #include "BatteryReserve.h"

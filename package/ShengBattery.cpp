@@ -458,6 +458,11 @@ class ShengBattery : public IOPMPowerSource {
         if (s.external_known) {
             setExternalConnected(view.external);
             setExternalChargeCapable(s.external);
+            // On arm64 powerd uses this raw flag when deciding whether the
+            // percentage is allowed to rise. Keep it tied to the physical
+            // PMIC supply, even when BatteryReserve temporarily reports that
+            // a weak source does not carry the system load.
+            flag("AppleRawExternalConnected", s.external);
         }
         if (s.external_known && s.status_known) setIsCharging(view.charging);
         setAtWarnLevel(view.warn);
