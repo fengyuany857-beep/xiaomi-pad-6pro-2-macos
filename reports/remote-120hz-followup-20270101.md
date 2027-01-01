@@ -66,4 +66,6 @@ OnePlus Pad 2 Pro 参考分支的显示交接由另一套 Native GOP 交换协�
 1. `kern.unixnu_ws_priority=1`，确认 `kern.unixnu_ws_bypasses` 是否增长，并比较 `submit_to_start_us` 与晚帧比例。
 2. `LIUQIN_METAL_FLAGS=8`，比较 `empty_bin_candidates`、`empty_bin_enabled`、`liuqin-pass` 的 `cond` 以及合成均值。若命中计数为零，停止扩大条件；若有命中但收益小于基线漂移，则保持关闭。
 
+采样里的 GPU DCVS 行还显示 `level=9`、`busy=22–25%`、`touch=469`，同时 `disp_hint=0`、`disp_wake=0`、`disp_boost=0`、`therm_cap=0`。这说明触控启动 boost 已经生效，显示驱动没有额外的 display hint。它可以作为 P2 假设，但当前队列等待比 GPU 执行时间更突出，先不增加常驻 display boost，避免用功耗换取尚未证明的收益。
+
 平板当前 Tailscale 节点离线，以上两项尚未取得新的真机 A/B 数据。源码和主机回归检查已经通过，不能据此宣称帧率或跟手性已经改善。
