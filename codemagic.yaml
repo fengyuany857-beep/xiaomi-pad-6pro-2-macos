@@ -697,10 +697,26 @@ workflows:
           python3 ci/charge-test/check-ota.py 2>&1 | tee -a "$ART/test-results/host-tests.txt"
           python3 -m py_compile ci/charge-test/ota.py ci/charge-test/fetch-pack-artifact.py ci/charge-test/verify-macos-build.py scripts/check-p6.py 2>&1 | tee -a "$ART/test-results/host-tests.txt"
           python3 - <<'PY' 2>&1 | tee -a "$ART/test-results/host-tests.txt"
-          import yaml
-          with open('codemagic.yaml', encoding='utf-8') as f:
-              yaml.safe_load(f)
-          print('YAML parse: PASS')
+          from pathlib import Path
+
+          lines = [line.strip() for line in Path('codemagic.yaml').read_text(encoding='utf-8').splitlines()]
+          required = {
+              'charge-test-macos-20:': 1,
+              'charge-test-linux-20:': 1,
+              'charge-test-package-20:': 1,
+              'LIUQIN_VERSION: "0.2.0"': 3,
+              'LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"': 3,
+              'LIUQIN_PACK_DIR: "pack/0.2.0"': 3,
+              'OTA_WORKFLOW_ID: "charge-test-package-20"': 3,
+              'PACK_WORKFLOW_ID: "charge-test-macos-20"': 3,
+              'CODEMAGIC_APP_ID: 6b36b5c2a280eb56623c9c58': 3,
+              'LIUQIN_EXPECTED_COMMIT: "521019d6c244082653b61a24c4ecaab3224fbc78"': 3,
+              'LIUQIN_EXPECTED_TREE: "61e5512764f9128331000e5675ed236f1a754c24"': 3,
+          }
+          missing = [needle for needle, count in required.items() if lines.count(needle) != count]
+          if missing:
+              raise SystemExit('candidate YAML static gate failed: ' + ', '.join(missing))
+          print('YAML static gate: PASS (stdlib, required 20 workflow invariants)')
           PY
           if command -v cc >/dev/null 2>&1; then
             cc -std=c11 -Wall -Wextra -Werror package/tests/touch_reload_host.c -I package -o "$ART/touch_reload_host"
