@@ -588,7 +588,7 @@ workflows:
       xcode: 26.6
       vars:
         LIUQIN_VERSION: "0.2.0"
-        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-p8"
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
@@ -705,7 +705,7 @@ workflows:
               'charge-test-linux-20:': 1,
               'charge-test-package-20:': 1,
               'LIUQIN_VERSION: "0.2.0"': 3,
-              'LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"': 3,
+              'LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-p8"': 3,
               'LIUQIN_PACK_DIR: "pack/0.2.0"': 3,
               'OTA_WORKFLOW_ID: "charge-test-package-20"': 3,
               'PACK_WORKFLOW_ID: "charge-test-macos-20"': 3,
@@ -900,7 +900,7 @@ workflows:
         - charge-test
       vars:
         LIUQIN_VERSION: "0.2.0"
-        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-p8"
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
@@ -1011,7 +1011,7 @@ workflows:
       xcode: 26.6
       vars:
         LIUQIN_VERSION: "0.2.0"
-        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-candidate"
+        LIUQIN_BRANCH: "p9/liuqin-0.1.20-upstream-p8"
         LIUQIN_PACK_DIR: "pack/0.2.0"
         OTA_WORKFLOW_ID: "charge-test-package-20"
         PACK_WORKFLOW_ID: "charge-test-macos-20"
