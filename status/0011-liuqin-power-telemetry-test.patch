@@ -1,0 +1,39 @@
+liuqin: test stale battery display telemetry in MiPadTools
+
+diff --git a/tests/popover_test.m b/tests/popover_test.m
+index ec13bd4..8ac392c 100644
+--- a/tests/popover_test.m
++++ b/tests/popover_test.m
+@@ -77,6 +77,24 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
+          txSparkline:history netCount:6 power:p thermalState:NSProcessInfoThermalStateCritical];
+ }
+ 
++
++static void testUnknownPower(ErhaiProfile *profile) {
++    ErhaiStatusPopoverController *c = panel(profile, YES);
++    ErhaiPowerSample p = { .valid = YES, .batteryInstalled = YES, .online = YES, .charging = YES,
++                           .chargingValid = YES, .percentValid = YES, .percent = 18,
++                           .batteryPowerValid = YES, .batteryW = 10.9, .adapterWatts = 22 };
++    double history[1] = {0};
++    id badge = [c valueForKey:@"powerBadgePill"];
++    for (int pass = 0; pass < 2; ++pass) {
++        [c updateWithCpu:(ErhaiCpuSample){0} cpuSparkline:history cpuCount:0 gpuSparkline:history gpuCount:0
++                  memory:(ErhaiMemSample){0} details:(ErhaiPanelDetails){0} network:(ErhaiNetSample){0}
++               rxSparkline:history txSparkline:history netCount:0 power:p thermalState:NSProcessInfoThermalStateNominal];
++        NSString *text = [badge valueForKey:@"text"];
++        assert(([[text componentsSeparatedByString:@"—"] count] == 3) == !pass);
++        if (pass) assert([text containsString:ErhaiWatts(0)]);
++        p.inputValid = p.loadValid = YES; // a measured zero is not missing data
++    }
++}
+ static unsigned truncated(NSView *view) {
+     unsigned n = 0;
+     for (NSView *sub in view.subviews) {
+@@ -448,6 +466,7 @@ int main(void) {
+         // Run with -ProfilePath naming a profile with a boot switch and controls, and the localizations beside the binary.
+         assert(![NSLocalizedString(@"panel.cpu.title", nil) isEqualToString:@"panel.cpu.title"]);
+         ErhaiProfile *profile = [ErhaiProfile load];
++        testUnknownPower(profile);
+         assert(profile.bootSwitch && profile.controls.count == 2);
+         assert([profile.controls[1].levels isEqual:(@[@100, @300, @600, @1000])]);
+         // After the profile's own controls only the display's and the menu bar's: nothing changes the scroll direction.
