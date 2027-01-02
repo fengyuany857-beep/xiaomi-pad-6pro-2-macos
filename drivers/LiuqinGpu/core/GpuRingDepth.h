@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef GPU_RING_DEPTH_H
 #define GPU_RING_DEPTH_H
-#include <cstdint>
+#include <stdint.h>
 
 enum : unsigned {GpuDefaultRingDepth=2,GpuMaxRingDepth=4};
 
