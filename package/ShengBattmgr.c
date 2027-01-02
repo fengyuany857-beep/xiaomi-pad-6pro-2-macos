@@ -1,6 +1,11 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "ShengBattmgr.h"
 
+#ifndef LIUQIN_BATTMGR_REVISION
+#define LIUQIN_BATTMGR_REVISION "unmarked"
+#endif
+const char *sheng_battmgr_revision(void) {return LIUQIN_BATTMGR_REVISION;}
+
 /* Battery properties as this board's firmware numbers them (one more after charge control limit max than the common list): status 0,
  * health 1, present 2, charge type 3, capacity 4 (hundredths of a percent), SOH 5, OCV 6, voltage now 7 (uV), voltage max 8, current
  * now 9 (uA), thermal level 10, its max 11, charge current 12 (uA), temperature 13 (hundredths of a degree), technology 14, charge
@@ -8,7 +13,7 @@
  * USB: online 0, voltage now 1 (uV), voltage max 2, current now 3 (uA), current max 4, input current limit 5, type 6, adapter type 7.
  * Board, as liuqin numbers them (ShengChargeAuth.h has the source; sheng's numbers differ from the fifth on): battery authenticated 3,
  * adapter type 6, PD adapter authenticated 19, input suspended 37, adapter watts 46, the fuel gauges 120/121 and 152/153, second gauge
- * authenticated 139. Some firmware has those from 119 on a few numbers higher (moved). */
+ * authenticated 139. */
 static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmStatus] = {SHENG_BATTMGR_OP_BATTERY_GET, 0, 0},
     [BmPresent] = {SHENG_BATTMGR_OP_BATTERY_GET, 2, 0},
@@ -45,12 +50,6 @@ static const struct {uint8_t opcode, property, slow;} kFields[BmFields] = {
     [BmInputSuspend] = {SHENG_BATTMGR_OP_BOARD_GET, 37, 0},
 };
 #define NO_CYCLE 0xff
-enum {MovesFrom = 119};
-static uint32_t property_of(const ShengBattmgr *b)
-{
-    const uint32_t property = kFields[b->cursor].property;
-    return property + (kFields[b->cursor].opcode == SHENG_BATTMGR_OP_BOARD_GET && property >= MovesFrom ? b->moved : 0u);
-}
 
 static void put32(uint8_t *p, uint32_t v) {p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);}
 static uint32_t le32(const uint8_t *p) {return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;}
@@ -108,8 +107,18 @@ void sheng_battmgr_refresh(ShengBattmgr *b, int slow)
     b->keyboard_tries = 0;  /* periodic cycles retry an unacknowledged state, at most three sends per cycle */
     b->slow_due = slow || !(b->valid & (1u << BmFull));
     b->cursor = 0;
+    b->cycle_epoch = b->sample_epoch;
     b->in_flight = 0;
     skip_to_wanted(b);
+}
+
+void sheng_battmgr_invalidate_sample(ShengBattmgr *b)
+{
+    b->sample_epoch++;
+#if LIUQIN_CLEAR_STALE_ONLINE
+    b->valid &= ~(1u << BmUsbOnline);
+    b->charge_known &= ~(1u << BmUsbOnline);
+#endif
 }
 
 uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_BYTES])
@@ -138,7 +147,7 @@ uint32_t sheng_battmgr_next(ShengBattmgr *b, uint8_t out[SHENG_BATTMGR_REQUEST_B
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields) return 0;
     header(out, kFields[b->cursor].opcode);
     put32(out + 12, 0);
-    put32(out + 16, property_of(b));
+    put32(out + 16, kFields[b->cursor].property);
     put32(out + 20, 0);
     b->in_flight = 1;
     return SHENG_BATTMGR_REQUEST_BYTES;
@@ -168,6 +177,7 @@ static int finish(ShengBattmgr *b)
     if (b->cursor == NO_CYCLE || b->cursor < BmFields) return 0;
     b->cursor = NO_CYCLE;
     b->cycles_done++;
+    b->completed_epoch = b->cycle_epoch;
     check_limit(b);
     if (b->refresh_wanted) {
         const int slow = b->refresh_wanted == 2;
@@ -185,6 +195,9 @@ void sheng_battmgr_timeout(ShengBattmgr *b)
     b->timeouts++;
     b->last_timeout = b->cursor;
     b->valid &= ~(1u << b->cursor);
+#if LIUQIN_CLEAR_STALE_ONLINE
+    if (b->cursor == BmUsbOnline) b->charge_known &= ~(1u << BmUsbOnline);
+#endif
     advance(b);
     finish(b);
 }
@@ -223,11 +236,14 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
     }
     if (b->cursor == NO_CYCLE || b->cursor >= BmFields || !b->in_flight || length < 24) {b->ignored++; return BmIgnored;}
     const uint32_t property = le32(data + 12), value = le32(data + 16), result = le32(data + 20);
-    if (opcode != kFields[b->cursor].opcode || property != property_of(b)) {b->ignored++; return BmIgnored;}
+    if (opcode != kFields[b->cursor].opcode || property != kFields[b->cursor].property) {b->ignored++; return BmIgnored;}
     b->responses++;
     if (result) {
         b->errors++;
         b->valid &= ~(1u << b->cursor);
+#if LIUQIN_CLEAR_STALE_ONLINE
+        if (b->cursor == BmUsbOnline) b->charge_known &= ~(1u << BmUsbOnline);
+#endif
     } else {
         b->value[b->cursor] = (int32_t)value;
         b->valid |= 1u << b->cursor;
@@ -268,12 +284,12 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     const int cap_ok = HAS(BmCapacity) && V(BmCapacity) >= 0 && V(BmCapacity) <= 10000;
     int percent = cap_ok ? (V(BmCapacity) + 50) / 100 : (full > 0 ? (int)((remaining * 100 + full / 2) / full) : 0);
     s->percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-    s->charge_known = full > 0 || HAS(BmCapacity);
+    s->charge_known = full > 0 || cap_ok;
     s->charging = s->external && status == 1;
     s->fully_charged = s->external && (status == 4 || s->percent == 100);
     s->critical = s->present && s->external_known && !s->external && s->percent <= 2;
     s->voltage_mv = HAS(BmVoltage) ? V(BmVoltage) / 1000 : 0;
-    s->current_ma = HAS(BmCurrent) ? -V(BmCurrent) / 1000 : 0;
+    s->current_ma = HAS(BmCurrent) ? -(V(BmCurrent) / 1000) : 0;
     /* -40 to 90 C; the firmware answers a fixed out-of-range value when it has no reading */
     s->temperature_valid = HAS(BmTemperature) && V(BmTemperature) >= -4000 && V(BmTemperature) <= 9000;
     s->temperature = s->temperature_valid ? V(BmTemperature) : 0;
@@ -282,10 +298,20 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     s->full_mah = HAS(BmFull) ? V(BmFull) / 1000 : 0;
     s->design_mah = HAS(BmDesign) ? V(BmDesign) / 1000 : 0;
     s->cycles = HAS(BmCycles) ? V(BmCycles) : 0;
-    /* Minutes, and a negative or huge value when there is none. Taken for seconds before: macOS said 0:01 to full at 26 to 34 % with
-     * 4.4 A (71 to 79 min by the charge that is missing) and 0:08 left at 100 % with 843 mA of 7533 mAh (#29; 536 min). */
-    s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 60 ? V(BmTimeToEmpty) : -1;
-    s->time_to_full_min = HAS(BmTimeToFull) && V(BmTimeToFull) > 0 && V(BmTimeToFull) < 100 * 60 ? V(BmTimeToFull) : -1;
+    /* The gauge reports times in seconds, and a negative or huge value when it has none. */
+    s->time_to_empty_min = HAS(BmTimeToEmpty) && V(BmTimeToEmpty) > 0 && V(BmTimeToEmpty) < 100 * 3600 ? V(BmTimeToEmpty) / 60 : -1;
+    s->time_to_full_min = -1;
+    if (sheng_battmgr_sample_ready(b) && HAS(BmTimeToFull) && (b->valid & (1u << BmStatus)) &&
+        (b->valid & (1u << BmUsbOnline)) && HAS(BmCurrent) && s->charging && !s->fully_charged && s->current_ma > 0 &&
+        s->charge_known && HAS(BmInputSuspend) && V(BmInputSuspend) == 0) {
+        const int seconds = V(BmTimeToFull);
+        /* Keep the firmware's documented seconds. Reject a value that cannot plausibly cover the remaining mAh,
+         * even at twice the sampled charge current. Close to full, round a positive estimate up, never down to zero. */
+        if (seconds > 0 && seconds != 0xffff && seconds < 100 * 3600 && (s->percent > 95 || seconds >= 180) &&
+            s->full_mah > 0 && s->raw_mah > 0 && s->raw_mah <= s->full_mah &&
+            (int64_t)seconds * s->current_ma * 2 >= (int64_t)(s->full_mah - s->raw_mah) * 3600)
+            s->time_to_full_min = (seconds + 59) / 60;
+    }
     if (s->external) {
         const int adapter = HAS(BmUsbAdapter) && V(BmUsbAdapter) > 0 ? V(BmUsbAdapter) : HAS(BmUsbType) ? V(BmUsbType) : 0;
         s->adapter_family = family(adapter);
