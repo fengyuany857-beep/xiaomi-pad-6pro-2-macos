@@ -3,9 +3,9 @@ index 46b895e..a1bda5c 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -9,6 +9,27 @@
- 
+
  #include "tu_cmd_buffer.h"
- 
+
 +/* One synchronous dynamic-rendering scope per caller thread. The Metal
 + * encoder opts in only for secondary draws without CmdClearAttachments. */
 +static thread_local bool liuqin_empty_bins;
@@ -32,7 +32,7 @@ index 46b895e..a1bda5c 100644
  #include "vk_render_pass.h"
 @@ -4382,7 +4403,11 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
     tu_occlusion_query_render_begin<CHIP>(cmd_buffer);
- 
+
     tu_autotune::rp_ctx_t rp_ctx = NULL;
 -   if (use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key))
 +   const bool sysmem = use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key);
@@ -45,7 +45,7 @@ index 46b895e..a1bda5c 100644
        tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
 @@ -7616,6 +7641,21 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
     pRenderingInfo = &info;
- 
+
     tu_setup_dynamic_render_pass(cmd, pRenderingInfo);
 +   /* Reuse Turnip's VSC predicates and overflow handling. Never predicate
 +    * the whole command stream or omit synchronization/query operations. */
@@ -63,5 +63,5 @@ index 46b895e..a1bda5c 100644
 +      }
 +   }
     tu_setup_dynamic_framebuffer(cmd, pRenderingInfo);
- 
+
     cmd->state.pass = &cmd->dynamic_pass;
