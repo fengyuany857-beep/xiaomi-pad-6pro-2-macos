@@ -68,6 +68,7 @@ def prepare(store, tree):
             mirror({p.relative_to(fresh): p for p in fresh.rglob('*') if p.is_file()}, tree)
         stamp.write_text(wanted)
     mirror({Path('shader_abi.h'): METAL / 'shader_abi.h', Path('backend/gpu_abi.h'): REPO / 'drivers/LiuqinGpu/core/gpu_abi.h',
+            Path('driver/Tuning.h'): METAL / 'driver/Tuning.h',
             **{Path('backend', file.name): file for file in (METAL / 'backend').iterdir()}}, tree / 'src/freedreno/vulkan/darwin')
 
 
