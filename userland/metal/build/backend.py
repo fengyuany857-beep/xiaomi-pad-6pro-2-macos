@@ -69,6 +69,7 @@ def prepare(store, tree):
         stamp.write_text(wanted)
     mirror({Path('shader_abi.h'): METAL / 'shader_abi.h', Path('backend/gpu_abi.h'): REPO / 'drivers/LiuqinGpu/core/gpu_abi.h',
             Path('driver/Tuning.h'): METAL / 'driver/Tuning.h',
+            Path('SurfacePixels.h'): METAL / 'SurfacePixels.h',
             **{Path('backend', file.name): file for file in (METAL / 'backend').iterdir()}}, tree / 'src/freedreno/vulkan/darwin')
 
 
