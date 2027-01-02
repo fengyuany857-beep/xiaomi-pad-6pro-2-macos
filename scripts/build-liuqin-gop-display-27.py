@@ -718,6 +718,20 @@ print(f'HID: {len(hid_bindings)} original IOHIDDevice bindings, vtables {hid_vta
 board_dir = OUT / 'board'
 board_dir.mkdir(exist_ok=True)
 KITS = ROOT / 'kits/sheng'
+battery_source_names = {
+    'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
+    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h',
+                     'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
+}
+battery_paths = list(dict.fromkeys(KITS / name for names in battery_source_names.values() for name in names))
+battery_hashes = {name: sha(KITS / name) for names in battery_source_names.values() for name in names}
+battery_revisions = {
+    stem: f'liuqin-{stem}-' + hashlib.sha256(
+        b''.join(bytes.fromhex(battery_hashes[name]) for name in names)
+    ).hexdigest()
+    for stem, names in battery_source_names.items()
+}
 board_objects = []
 for stem in ('CpuFreqProbe', 'MemorySpeed', 'ThermalProbe', 'BacklightProbe', 'DisplayTimingProbe', 'BoardClock', 'AdspProbe', 'BatteryProbe',
              'AudioProbe', 'LiuqinKeyboard') + (('LiuqinSleep',) if MACOS else ()):
@@ -740,13 +754,15 @@ if (BLUETOOTH / 'include/qbt.h').is_file():
         text=True).splitlines() if line.startswith('OBJ ')]
     print('Bluetooth (liuqin QCA6490): BluetoothProbe + QcaBluetooth (QCA_WCN6855)')
 for stem in ('AppleARMBacklight', 'ShengBattery', 'ShengAudioService', 'ThermalLevel', 'LiuqinStatus'):
-    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'))
+    extra = (f'-DLIUQIN_POWER_REVISION="{battery_revisions[stem]}"',) if stem == 'ShengBattery' else ()
+    compile_cpp(KITS / (stem + '.cpp'), board_dir / (stem + '.o'), extra)
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', f'--globalize-symbol=__GLOBAL__sub_I_{stem}.cpp',
          board_dir / (stem + '.o'), board_dir / (stem + '.late.o')])
     board_objects.append(board_dir / (stem + '.late.o'))
 for stem in ('GeniI2c', 'Wn8030', 'QcomMdt', 'FatVolume', 'QcomSmem', 'QcomSmp2p', 'QcomGlink', 'QcomQmp', 'QcomRpmh',
              'ShengBattmgr', 'ShengChargeAuth', 'ShengGpr', 'ShengAudioReach', 'LiuqinCs35l41', 'LiuqinScmLock'):
-    compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'))
+    extra = (f'-DLIUQIN_BATTMGR_REVISION="{battery_revisions[stem]}"',) if stem == 'ShengBattmgr' else ()
+    compile_c(KITS / (stem + '.c'), board_dir / (stem + '.o'), extra=extra)
     board_objects.append(board_dir / (stem + '.o'))
 # The start screen, drawn by the same code in the firmware.
 BOOT_SCREEN = DEVICE / 'firmware/Platforms/Xiaomi/liuqinPkg/Drivers/BootScreenDxe'
@@ -1206,13 +1222,6 @@ archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
      OUT / 'KeyStoreProbe.o', keyevents_late, *input_objects])
-battery_source_names = {
-    'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
-    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
-    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h',
-                     'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
-}
-battery_paths = list(dict.fromkeys(KITS / name for names in battery_source_names.values() for name in names))
 sources = [
     ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
     ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
@@ -1297,13 +1306,6 @@ def source_name(path):
         return str(path)
 
 
-battery_hashes = {name: sha(KITS / name) for names in battery_source_names.values() for name in names}
-battery_revisions = {
-    stem: f'liuqin-{stem}-' + hashlib.sha256(
-        b''.join(bytes.fromhex(battery_hashes[name]) for name in names)
-    ).hexdigest()
-    for stem, names in battery_source_names.items()
-}
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={source_name(p): sha(p) for p in sources},
     battery_revisions=battery_revisions,
