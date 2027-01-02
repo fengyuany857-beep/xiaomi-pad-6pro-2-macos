@@ -1206,6 +1206,13 @@ archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
      OUT / 'KeyStoreProbe.o', keyevents_late, *input_objects])
+battery_source_names = {
+    'ShengBattmgr': ('ShengBattmgr.c', 'ShengBattmgr.h'),
+    'ShengChargeAuth': ('ShengChargeAuth.c', 'ShengChargeAuth.h'),
+    'ShengBattery': ('ShengBattery.cpp', 'ShengBattmgr.h', 'ShengChargeAuth.h',
+                     'BatteryReserve.h', 'ConnectorTemp.h', 'LiuqinStatus.h'),
+}
+battery_paths = list(dict.fromkeys(KITS / name for names in battery_source_names.values() for name in names))
 sources = [
     ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
     ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
@@ -1236,7 +1243,7 @@ sources = [
     KITS / 'LoginLog.c',
     KITS / 'LoginFirst.c',
     KITS / 'BatteryProbe.cpp',
-    KITS / 'ShengBattery.cpp',
+    *battery_paths,
     *[KITS / name for name in ('ShengDp.cpp', 'ShengDp.h', 'ShengDpCore.h', 'ShengQmpDpTables.h', 'LiuqinQmpDpTables.h',
                                'LiuqinExtVblank.cpp', 'LiuqinExtVblank.h', 'LiuqinPanelRate.cpp', 'LiuqinPanelRate.h', 'ShengExternalDisplay.cpp', 'ExternalFrames.h') if MACOS],
     KITS / 'LiuqinStatus.cpp',
@@ -1290,8 +1297,16 @@ def source_name(path):
         return str(path)
 
 
+battery_hashes = {name: sha(KITS / name) for names in battery_source_names.values() for name in names}
+battery_revisions = {
+    stem: f'liuqin-{stem}-' + hashlib.sha256(
+        b''.join(bytes.fromhex(battery_hashes[name]) for name in names)
+    ).hexdigest()
+    for stem, names in battery_source_names.items()
+}
 (OUT / 'build-report.json').write_text(json.dumps(dict(
     source_sha256={source_name(p): sha(p) for p in sources},
+    battery_revisions=battery_revisions,
     generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     kernelcache_sha256=abi['kernelcache_sha256'],
     compiled_object_sha256=sha(obj),
