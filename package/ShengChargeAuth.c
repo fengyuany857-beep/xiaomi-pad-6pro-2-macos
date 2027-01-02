@@ -2,6 +2,11 @@
 #include "ShengChargeAuth.h"
 #include <string.h>
 
+#ifndef LIUQIN_CHARGE_AUTH_REVISION
+#define LIUQIN_CHARGE_AUTH_REVISION "unmarked"
+#endif
+const char *sheng_charge_auth_revision(void) {return LIUQIN_CHARGE_AUTH_REVISION;}
+
 enum {Owner = 32778, Get = 0x50, Set = 0x51, SetBattery = 0x31};
 /* The firmware's own properties, as liuqin numbers them. */
 enum {VerifyDigest = 1, ConnectorTemperature = 2, Authentic = 3, RealType = 6, VdmBase = 7 /* + a command of the adapter: version 1,
