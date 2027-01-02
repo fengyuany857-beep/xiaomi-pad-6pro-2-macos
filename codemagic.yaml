@@ -243,11 +243,14 @@ workflows:
           python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
           import pathlib, sys
           image = pathlib.Path(sys.argv[1]).read_bytes()
-          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'liuqin-turn ubwc_stage=', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
               if marker not in image:
                   raise SystemExit(f'Missing P8 marker: {marker!r}')
+          if b'liuqin-turn ubwc_stage=' in image:
+              raise SystemExit('Candidate ABI must not claim formal20 UBWC/TurnTxf support')
           print('P8 TurnipMetal markers verified')
           PYMARK
+          printf '%s\n' 'candidate capability: linear Conversion::Turn; UBWC/TurnTxf unsupported or unverified' | tee "$ART/provenance/p8-candidate-capability.txt" "$LOG/p8-candidate-capability.txt"
           echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
           (
@@ -790,11 +793,14 @@ workflows:
           python3 - "$MIPAD/turnip-metal/work/TurnipMetal.bundle/Contents/MacOS/TurnipMetal" <<'PYMARK'
           import pathlib, sys
           image = pathlib.Path(sys.argv[1]).read_bytes()
-          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'liuqin-turn ubwc_stage=', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
+          for marker in (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'future=', b'trimmed_px=', b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120', b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'org.unixnu.liuqin.metal', b'liuqin-pipeline', b'liuqin-metal-sync'):
               if marker not in image:
                   raise SystemExit(f'Missing P8 marker: {marker!r}')
+          if b'liuqin-turn ubwc_stage=' in image:
+              raise SystemExit('Candidate ABI must not claim formal20 UBWC/TurnTxf support')
           print('P8 TurnipMetal markers verified')
           PYMARK
+          printf '%s\n' 'candidate capability: linear Conversion::Turn; UBWC/TurnTxf unsupported or unverified' | tee "$ART/provenance/p8-candidate-capability.txt" "$LOG/p8-candidate-capability.txt"
           echo "=== STEP prepare-macos-install START $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
           t0=$(date +%s)
           (
