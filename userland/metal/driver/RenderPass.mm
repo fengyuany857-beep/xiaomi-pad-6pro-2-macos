@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 #import "RenderPass.h"
+#import "Tuning.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace {
 
@@ -312,6 +314,69 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
             .pDepthAttachment = _depth.texture ? &depth : nullptr,
             .pStencilAttachment = _stencil.texture ? &stencil : nullptr,
         };
+        uint32_t passGroups = 0, wholeDraws = 0;
+        for (const PassPart *part : parts) {
+            passGroups += part->drawGroups ? part->drawGroups : part->drawCount;
+            wholeDraws += part->wholeDraws;
+            recording.reusedStates += part->reusedStates;
+            recording.blendPixels += part->blendPixels;
+            recording.fetchPixels += part->fetchPixels;
+        }
+        const uint64_t passArea = uint64_t(rendering.renderArea.extent.width) * rendering.renderArea.extent.height;
+        recording.renderPixels += passArea;
+        ++recording.passCount;
+        const bool isFull = rendering.renderArea.extent.width == _width && rendering.renderArea.extent.height == _height;
+        if (isFull) ++recording.fullPasses;
+        const Attachment *primary = nullptr;
+        for (uint32_t i = 0; i < _colors; ++i)
+            if (_color[i].texture) { primary = &_color[i]; break; }
+        TargetKind kind = TargetKind::Other;
+        if (primary && primary->texture) {
+            if (primary->texture->_copied) kind = TargetKind::SurfCopy;
+            else if (primary->texture.isMemoryless) kind = TargetKind::Memless;
+            else kind = TargetKind::Priv;
+        }
+        PassBucket &bucket = recording.buckets[size_t(kind)];
+        ++bucket.passes;
+        if (isFull) ++bucket.fullPasses;
+        bucket.groups += passGroups;
+        bucket.areaPixels += passArea;
+        if (primary) {
+            bucket.loads += primary->load == MTLLoadActionLoad;
+            bucket.clears += primary->load == MTLLoadActionClear;
+            bucket.stores += stores(primary->store);
+        }
+        forEachAttachment([&](const Attachment &attachment) {
+            if (!attachment.texture) return;
+            recording.loads += attachment.load == MTLLoadActionLoad;
+            recording.clears += attachment.load == MTLLoadActionClear;
+            recording.stores += stores(attachment.store);
+            if (attachment.texture->_copied) ++recording.copiedTargets;
+        });
+        if (primary && primary->load == MTLLoadActionLoad && stores(primary->store) && !parts.empty())
+            ++recording.emptyBinCandidates;
+        uint32_t passSlot = UINT32_MAX;
+        if (recording.wantsPassTiming()) {
+            passSlot = recording.beginPassSample(commands, {
+                .width = rendering.renderArea.extent.width,
+                .height = rendering.renderArea.extent.height,
+                .format = primary && primary->texture ? uint32_t(primary->texture->_shape.pixelFormat) : 0u,
+                .groups = passGroups,
+                .areaPixels = passArea,
+                .blendPixels = 0,
+                .fetchPixels = 0,
+                .surface = 0,
+                .same = 0,
+                .reads = 0,
+                .writes = 0,
+                .wholeDraws = wholeDraws,
+                .kind = uint8_t(kind),
+                .load = uint8_t(primary ? primary->load : 0),
+                .store = uint8_t(primary ? primary->store : 0),
+                .full = uint8_t(isFull),
+                .samples = uint8_t(_samples),
+            });
+        }
         PassLog::Pass timed = {};
         std::optional<adreno::Drawing> drawing = recording.drawing();
         if (!drawing) {
@@ -331,6 +396,7 @@ void RenderPass::record(Recording &recording, std::span<PassPart *const> parts) 
         for (PassPart *part : parts)
             if (part->commandsMatter()) vkCmdExecuteCommands(commands, 1, &part->commands);
         vkCmdEndRendering(commands);
+        if (passSlot != UINT32_MAX) recording.endPassSample(commands, passSlot, '?');
         if (ticks.contents) {
             adreno::writeTimestamp(commands, ticks.address + sizeof(uint64_t), true);
             timed.ticks = static_cast<const uint64_t *>(ticks.contents);

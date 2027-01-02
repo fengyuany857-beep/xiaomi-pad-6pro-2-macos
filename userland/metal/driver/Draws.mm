@@ -275,6 +275,10 @@ bool Draws::prepare(const Topology &topology) {
     _part.drawn = join(_part.drawn, _scissor);
     _part.draws = true;
     _part.drawCount++;
+    _part.drawGroups++;
+    if (_scissor.offset.x == 0 && _scissor.offset.y == 0 &&
+        _scissor.extent.width == _pass.width() && _scissor.extent.height == _pass.height())
+        _part.wholeDraws++;
     _part.name = _pipeline->_fragmentName;
     if (_part.timesDraws)
         if (const Slice start = upkeep.allocate(sizeof(uint64_t)); start.contents) {

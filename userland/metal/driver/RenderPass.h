@@ -43,6 +43,8 @@ struct PassPart {
     bool draws;
     VkRect2D drawn;                                    // the scissors of every draw together
     uint32_t drawCount;
+    uint32_t drawGroups = 0, wholeDraws = 0, reusedStates = 0;
+    uint64_t blendPixels = 0, fetchPixels = 0;
     const char *_Nullable name;                        // of the last draw's fragment function, while its pipeline is kept
     std::vector<std::string> pictures;                 // the large textures the draws read, for PassLog.h
     bool timesDraws;                                   // and what each takes, for PassLog.h
