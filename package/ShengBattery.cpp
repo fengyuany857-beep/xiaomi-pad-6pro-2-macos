@@ -542,7 +542,6 @@ class ShengBattery : public IOPMPowerSource {
         toldPermission = permission; toldAdapter = adapter;
     }
     void handle(int result) {
-        if (!bm.in_flight && auth.moved > 0) bm.moved = (uint8_t)auth.moved;
         if (result == BmCycleDone) {
             publish();
             if ((bm.valid >> BmTemperature) & 1 && bm.value[BmTemperature] >= -4000 && bm.value[BmTemperature] <= 9000)
