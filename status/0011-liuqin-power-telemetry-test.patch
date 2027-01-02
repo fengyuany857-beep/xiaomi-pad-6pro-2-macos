@@ -4,10 +4,10 @@ diff --git a/tests/popover_test.m b/tests/popover_test.m
 index ec13bd4..8ac392c 100644
 --- a/tests/popover_test.m
 +++ b/tests/popover_test.m
-@@ -77,6 +77,24 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
+@@ -77,6 +77,23 @@ static void feed(ErhaiStatusPopoverController *c, double totalGiB, double swapGi
           txSparkline:history netCount:6 power:p thermalState:NSProcessInfoThermalStateCritical];
  }
- 
+-
 +
 +static void testUnknownPower(ErhaiProfile *profile) {
 +    ErhaiStatusPopoverController *c = panel(profile, YES);
