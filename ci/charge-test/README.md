@@ -6,7 +6,7 @@ line and does not change the formal 19 or formal 20 branches.
 
 ## Candidate source
 
-- Candidate branch: `p9/liuqin-0.1.20-upstream-candidate`
+- Candidate branch: `p9/liuqin-0.1.20-upstream-p8`
 - Candidate package version: `0.2.0`
 - Candidate pack path: `pack/0.2.0`
 - Upstream project: `fangjiejiee/xiaomi-pad-6pro-2-macos`
