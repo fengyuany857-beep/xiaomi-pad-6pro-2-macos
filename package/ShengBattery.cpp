@@ -423,6 +423,11 @@ class ShengBattery : public IOPMPowerSource {
     void publish() {
         ShengBatterySnapshot s;
         sheng_battmgr_snapshot(&bm, &s);
+#ifdef LIUQIN_POWER_REVISION
+        setProperty("LiuqinPowerRevision", LIUQIN_POWER_REVISION);
+        setProperty("LiuqinBattmgrRevision", sheng_battmgr_revision());
+        setProperty("LiuqinChargeAuthRevision", sheng_charge_auth_revision());
+#endif
         setBatteryInstalled(s.present);
         const battery_state state = {s.external != 0, s.charging != 0, s.fully_charged != 0, s.percent, s.voltage_mv, s.current_ma,
                                      s.time_to_empty_min, s.time_to_full_min};
