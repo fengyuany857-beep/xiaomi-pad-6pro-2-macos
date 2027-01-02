@@ -1,0 +1,67 @@
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 46b895e..a1bda5c 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9,6 +9,27 @@
+ 
+ #include "tu_cmd_buffer.h"
+ 
++/* One synchronous dynamic-rendering scope per caller thread. The Metal
++ * encoder opts in only for secondary draws without CmdClearAttachments. */
++static thread_local bool liuqin_empty_bins;
++static thread_local char liuqin_mode;
++static thread_local bool liuqin_cond;
++extern "C" bool tu_liuqin_conditional(void);
++extern "C" bool tu_liuqin_conditional(void) { return liuqin_cond; }
++extern "C" void tu_liuqin_pass_begin(bool);
++extern "C" char tu_liuqin_pass_end(void);
++extern "C" void tu_liuqin_pass_begin(bool allow)
++{
++   liuqin_mode = '?';
++   liuqin_cond = false;
++   liuqin_empty_bins = allow;
++}
++extern "C" char tu_liuqin_pass_end(void)
++{
++   liuqin_empty_bins = false;
++   return liuqin_mode;
++}
++
+ #include "vk_common_entrypoints.h"
+ #include "vk_log.h"
+ #include "vk_render_pass.h"
+@@ -4382,7 +4403,11 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+    tu_occlusion_query_render_begin<CHIP>(cmd_buffer);
+ 
+    tu_autotune::rp_ctx_t rp_ctx = NULL;
+-   if (use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key))
++   const bool sysmem = use_sysmem_rendering(cmd_buffer, &rp_ctx, rp_key);
++   liuqin_mode = sysmem ? 'S' : 'G';
++   liuqin_cond = !sysmem && cmd_buffer->state.pass->has_cond_load_store &&
++                 !cmd_buffer->state.rp.draw_cs_writes_to_cond_pred && use_hw_binning(cmd_buffer);
++   if (sysmem)
+       tu_cmd_render_sysmem<CHIP>(cmd_buffer, rp_ctx);
+    else
+       tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
+@@ -7616,6 +7641,21 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+    pRenderingInfo = &info;
+ 
+    tu_setup_dynamic_render_pass(cmd, pRenderingInfo);
++   /* Reuse Turnip's VSC predicates and overflow handling. Never predicate
++    * the whole command stream or omit synchronization/query operations. */
++   if (liuqin_empty_bins && CHIP == A7XX &&
++       cmd->dynamic_pass.attachment_count == 1 &&
++       pRenderingInfo->colorAttachmentCount == 1 &&
++       !pRenderingInfo->pDepthAttachment && !pRenderingInfo->pStencilAttachment &&
++       !pRenderingInfo->viewMask && pRenderingInfo->layerCount == 1 &&
++       pRenderingInfo->pColorAttachments[0].resolveMode == VK_RESOLVE_MODE_NONE) {
++      auto &att = cmd->dynamic_pass.attachments[0];
++      if (att.load && att.store && !att.clear_mask && !att.will_be_resolved &&
++          att.samples == VK_SAMPLE_COUNT_1_BIT) {
++         att.cond_load_allowed = att.cond_store_allowed = true;
++         cmd->dynamic_pass.has_cond_load_store = true;
++      }
++   }
+    tu_setup_dynamic_framebuffer(cmd, pRenderingInfo);
+ 
+    cmd->state.pass = &cmd->dynamic_pass;

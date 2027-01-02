@@ -29,3 +29,6 @@
 0028-ir3-Go-on-after-a-block-that-is-jumped-over-went.patch
 0029-tu-Wait-for-earlier-draws-without-the-fence-of-a-pass.patch
 0030-tu-Let-the-caller-ask-how-a-render-pass-is-drawn.patch
+0031-ir3-Only-skip-preamble-for-rematerializable-ldg-k-ba.patch
+0032-tu-autotune-Keep-linear-compositor-passes-in-GMEM.patch
+0033-tu-liuqin-pass-mode.patch
