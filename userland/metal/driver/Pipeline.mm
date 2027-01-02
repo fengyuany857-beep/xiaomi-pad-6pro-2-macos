@@ -243,8 +243,6 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
     for (unsigned i = 0; i < 8 && fragment; i++) {
         const shader::CompiledStage &compiled = fragment->_compiled;
         const bool writes = compiled.writesAttachments >> i & 1 && descriptor.colorAttachments[i].writeMask != MTLColorWriteMaskNone;
-        if (writes && blendState(descriptor.colorAttachments[i]).blendEnable) _blendsColor = true;
-        if (compiled.readsAttachments >> i & 1) _fetchesColor = true;
         if (writes || compiled.readsAttachments >> i & 1) _usedColors |= 1 << i;
     }
     _takesCommands = vertex->_compiled.key.takesCommands;
@@ -370,7 +368,7 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
     using namespace std::chrono;
     const auto start = steady_clock::now();
     auto *gpu = _device->_gpu;
-    VkResult result = vkCreateGraphicsPipelines(gpu->handle, gpu->pipelineCache, 1, &info, nullptr, &_pipeline);
+    VkResult result = vkCreateGraphicsPipelines(gpu->handle, VK_NULL_HANDLE, 1, &info, nullptr, &_pipeline);
     if (result != VK_SUCCESS) return false;
     struct Stats { unsigned count, valid, hits; uint64_t total, peak; };
     static thread_local Stats stats{};
@@ -383,7 +381,7 @@ Pipeline *_Nullable findVariant(PipelineVariants<Pipeline *> &variants, uint64_t
     }
     if (++stats.count == 32 || us >= 8333) {
         os_log(OS_LOG_DEFAULT, "liuqin-pipeline n=%u cache=%d valid=%u hits=%u total_us=%llu peak_us=%llu",
-               stats.count, gpu->pipelineCache != VK_NULL_HANDLE, stats.valid, stats.hits, stats.total, stats.peak);
+               stats.count, false, stats.valid, stats.hits, stats.total, stats.peak);
         stats = {};
     }
     return true;
@@ -446,7 +444,7 @@ REFUSED_OBJECT(newFragmentShaderDebugInfo)
             .stage = stageInfo(link, VK_SHADER_STAGE_COMPUTE_BIT),
             .layout = device->_gpu->layout,
         };
-        if (vkCreateComputePipelines(device->_gpu->handle, device->_gpu->pipelineCache, 1, &info, nullptr, &_pipeline) != VK_SUCCESS)
+        if (vkCreateComputePipelines(device->_gpu->handle, VK_NULL_HANDLE, 1, &info, nullptr, &_pipeline) != VK_SUCCESS)
             problem = noMemory;
     }
     if (problem) {
