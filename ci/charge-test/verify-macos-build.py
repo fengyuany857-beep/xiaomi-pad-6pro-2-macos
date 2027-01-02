@@ -120,12 +120,19 @@ def check_volume(image, revisions, expected_display):
             verified['bootlog'] = digest(raw)
         elif name == b'GPUBundles/TurnipMetal.bundle/Contents/MacOS/TurnipMetal':
             driver = zlib.decompress(addon[at:at + compressed])
-            markers = (b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'trimmed_px=',
+            markers = [b'liuqin-compose n=120', b'saved_kib=', b'after_submit_us=', b'trimmed_px=',
                        b'liuqin-wall n=120', b'liuqin-draw n=120', b'liuqin-buckets n=120',
-                       b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'liuqin-turn ubwc_stage=', b'org.unixnu.liuqin.metal',
-                       b'liuqin-pipeline', b'liuqin-metal-sync', b'future=')
+                       b'liuqin-pass task_us=', b'links=%{public}s', b'modes=%{public}s', b'org.unixnu.liuqin.metal',
+                       b'liuqin-pipeline', b'liuqin-metal-sync', b'future=']
+            if VERSION != '0.2.0':
+                markers.append(b'liuqin-turn ubwc_stage=')
             require(len(driver) == size and all(marker in driver for marker in markers),
                     '启动负载缺少候选版本图形驱动标记')
+            if VERSION == '0.2.0':
+                # The 0.2.0 candidate uses the upstream linear Conversion::Turn ABI.
+                # UBWC/TurnTxf remains unsupported or unverified and must not be claimed by the image.
+                require(b'liuqin-turn ubwc_stage=' not in driver,
+                        '候选图形驱动不得宣称 UBWC/TurnTxf 支持')
             verified['TurnipMetal'] = digest(driver)
         at += (compressed + 7) & ~7
         require(at <= end == len(addon), '附加包成员超出范围')
