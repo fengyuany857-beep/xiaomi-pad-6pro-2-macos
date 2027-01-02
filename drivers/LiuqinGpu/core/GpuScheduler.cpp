@@ -1,19 +1,28 @@
 /* SPDX-License-Identifier: MIT */
 #include "GpuScheduler.h"
 #include "AdrenoPM4.h"
+#ifndef ADRENO830_HOST_TEST
+#include <pexpert/pexpert.h>
+#endif
 
 static bool passed(uint32_t fence,uint32_t seq) {return int32_t(fence-seq)>=0;}
 
 bool GpuScheduler::init(NativeAdrenoRing *ring,const volatile uint32_t *fence)
 {
     ring_=ring;fence_=fence;
+#ifndef ADRENO830_HOST_TEST
+    uint32_t requested=0;
+    const bool present=PE_parse_boot_argn("gpu-ring-depth",&requested,sizeof requested);
+    ringDepth_=gpuRingDepthFromBootArg(present,requested);
+#endif
     return completion_.init();
 }
 
 bool GpuScheduler::runnable(GpuJob *job)
 {
     const GpuTimeline &queue=*job->queue;
-    if(__atomic_load_n(&job->marking,__ATOMIC_ACQUIRE) || (job->cold && !job->skipped) || job->value!=queue.promised+1 || __atomic_load_n(&queue.on_ring,__ATOMIC_RELAXED)>=RingDepth)return false;
+    if(__atomic_load_n(&job->marking,__ATOMIC_ACQUIRE) || (job->cold && !job->skipped) || job->value!=queue.promised+1 ||
+       __atomic_load_n(&queue.on_ring,__ATOMIC_RELAXED)>=ringDepth_)return false;
     for(unsigned i=0;i<job->waitCount();++i) {
         const GpuMoment &moment=job->wait()[i];
         if(moment.timeline && moment.timeline->promised<moment.value && moment.timeline->reached()<moment.value)return false;
